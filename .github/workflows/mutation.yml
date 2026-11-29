@@ -91,13 +91,14 @@ jobs:
     timeout-minutes: 240
     strategy:
       fail-fast: false
-      # Each package fails at or below the efficacy its tests reached in the
-      # run of 2026-11-22 (the root package and internal/parser/ach:
-      # 2026-11-27; dialect/internal/lower: 2026-11-29), floored to a whole
-      # percent, so a weekly run catches a package whose tests stopped
-      # checking what they used to. gremlins fails a score equal to the
-      # floor, so a floor must sit below the score it was taken from: a
-      # package that scored exactly 77.00% failed a floor of 77. The pull
+      # Each package fails at or below its floor, so a weekly run catches a
+      # package whose tests stopped checking what they used to. A floor is
+      # the efficacy the package's tests reached, truncated to a whole
+      # percent; the floors raised since 2026-11-29 are one point below that,
+      # so a timeout more or a mutant less on the runner does not fail a
+      # package whose tests did not change. gremlins fails a score equal to
+      # the floor: a package that scored exactly 77.00% failed a floor of 77.
+      # doc/testing.md has the score and the date behind each floor. The pull
       # request gate in .gremlins.yaml is stricter, at 90%, because it only
       # mutates the lines the pull request changes.
       matrix:
@@ -105,10 +106,10 @@ jobs:
           - {package: ., floor: 89}
           - {package: ./dialect, floor: 99}
           - {package: ./dialect/internal/runtime, floor: 85}
-          - {package: ./dialect/internal/parser, floor: 76}
-          - {package: ./dialect/internal/lower, floor: 93}
+          - {package: ./dialect/internal/parser, floor: 92}
+          - {package: ./dialect/internal/lower, floor: 94}
           - {package: ./dialect/internal/token, floor: 70}
-          - {package: ./dialect/internal/render, floor: 76}
+          - {package: ./dialect/internal/render, floor: 91}
           - {package: ./internal/reader, floor: 77}
           - {package: ./internal/parser, floor: 91}
           - {package: ./internal/parser/ach, floor: 86}

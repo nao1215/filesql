@@ -326,6 +326,43 @@ func TestDialectRewritesPinned(t *testing.T) {
 			want:    `SELECT json_extract('{"a":1}', '$."a.b".c') AS a, ('{"a":1}' -> '$.a.""') AS b`,
 		},
 		{
+			name:    "postgresql text array elements keep the space inside them",
+			dialect: dialect.PostgreSQL,
+			input:   `SELECT '{"a":1}'::jsonb #- '{a b}' AS a, '{"a":1}'::jsonb #- '{a "b"}' AS b`,
+			want: `SELECT json_remove(postgresql_cast('{"a":1}', 'jsonb'), '$."a b"') AS a, ` +
+				`json_remove(postgresql_cast('{"a":1}', 'jsonb'), '$."a b"') AS b`,
+		},
+		{
+			name:    "postgresql extract path with one element",
+			dialect: dialect.PostgreSQL,
+			input:   `SELECT jsonb_extract_path('{"a":1}', 'a') AS x`,
+			want:    `SELECT ('{"a":1}' -> '$.a') AS x`,
+		},
+		{
+			name:    "postgresql bit string into a 32-bit integer keeps the sign",
+			dialect: dialect.PostgreSQL,
+			input:   "SELECT CAST(B'11111111111111111111111111111111' AS int) AS x, CAST(B'1' AS bigint) AS y",
+			want:    "SELECT -1 AS x, 1 AS y",
+		},
+		{
+			name:    "mysql adddate and subdate count days",
+			dialect: dialect.MySQL,
+			input:   "SELECT ADDDATE(d, 1) AS x, SUBDATE(d, 1) AS y FROM t",
+			want:    "SELECT mysql_interval_add(d, 1, 'day') AS x, mysql_interval_add(d, -1, 'day') AS y FROM t",
+		},
+		{
+			name:    "mysql unit written as a string",
+			dialect: dialect.MySQL,
+			input:   "SELECT TIMESTAMPDIFF(DAY, a, b) AS x, TIMESTAMPDIFF('day', a, b) AS y FROM t",
+			want:    "SELECT mysql_date_diff(b, a, 'day') AS x, mysql_date_diff(b, a, 'day') AS y FROM t",
+		},
+		{
+			name:    "googlesql format with flags before a boolean verb",
+			dialect: dialect.GoogleSQL,
+			input:   "SELECT FORMAT('%-5t', TRUE) AS a, FORMAT('%%t', TRUE) AS b",
+			want:    "SELECT googlesql_format('%-5t', 'true') AS a, googlesql_format('%%t', TRUE) AS b",
+		},
+		{
 			name:    "postgresql date part",
 			dialect: dialect.PostgreSQL,
 			input:   "SELECT extract(week FROM d) AS a, date_part(x, d) AS b FROM t",
@@ -401,9 +438,10 @@ func TestGroupedSelectBoundaries(t *testing.T) {
 	}
 }
 
-// TestArgumentCountRefusals pins the refusals of a call with the wrong number
-// of arguments, including the count the message spells.
-func TestArgumentCountRefusals(t *testing.T) {
+// TestCallShapeRefusals pins the refusals of a call with the wrong number or
+// kind of arguments, including the count the message spells, and of a function
+// name qualified in a dialect that has no such prefix.
+func TestCallShapeRefusals(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
@@ -415,6 +453,9 @@ func TestArgumentCountRefusals(t *testing.T) {
 		{dialect.MySQL, "SELECT ROUND(a, b, c) FROM t", "ROUND takes a value and an optional number of decimal places"},
 		{dialect.GoogleSQL, "SELECT DATE_DIFF(d, e) FROM t", "DATE_DIFF takes two values and a unit"},
 		{dialect.MySQL, "SELECT DATE_ADD(d, 1) FROM t", "DATE_ADD takes an INTERVAL"},
+		{dialect.MySQL, "SELECT DATE_SUB(d, 1) FROM t", "DATE_SUB takes an INTERVAL"},
+		{dialect.PostgreSQL, `SELECT jsonb_extract_path('{"a":1}') AS x`, "JSONB_EXTRACT_PATH takes a document and at least one path element"},
+		{dialect.MySQL, "SELECT SAFE.LOG(10, 2) AS x", "a qualified function name is not supported"},
 		{dialect.PostgreSQL, "SELECT upper() FROM t", "UPPER takes 1 argument and the call has 0"},
 		{dialect.PostgreSQL, "SELECT upper(a, b) FROM t", "UPPER takes 1 argument and the call has 2"},
 		{dialect.PostgreSQL, "SELECT count(a, b) FROM t", "COUNT takes 0 or 1 arguments and the call has 2"},
