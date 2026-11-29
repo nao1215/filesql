@@ -122,3 +122,27 @@ func TestParseSyntaxErrorCarriesNoEmptySentinel(t *testing.T) {
 		t.Errorf("short CSV record = %v, want it not to match ErrEmptyData", err)
 	}
 }
+
+// TestFieldCountMismatchNamesTheLine pins where a record of the wrong width is
+// reported: the line it is on, counting the header as line 1, beside the two
+// widths.
+func TestFieldCountMismatchNamesTheLine(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		fileType FileType
+		input    string
+		sentinel error
+	}{
+		{fileType: CSV, input: "a,b\n1,2\n3\n", sentinel: ErrCSVSyntax},
+		{fileType: TSV, input: "a\tb\n1\t2\n3\n", sentinel: ErrTSVSyntax},
+	} {
+		_, err := Parse(strings.NewReader(tt.input), tt.fileType)
+		if !errors.Is(err, tt.sentinel) {
+			t.Fatalf("%v: Parse = %v, want %v", tt.fileType, err, tt.sentinel)
+		}
+		if want := "record on line 3 has 1 fields, the header has 2"; !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: Parse = %v, want it to contain %q", tt.fileType, err, want)
+		}
+	}
+}

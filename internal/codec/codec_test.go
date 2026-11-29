@@ -143,6 +143,8 @@ func TestXZVarint(t *testing.T) {
 		{name: "runs past the buffer", in: []byte{0x80, 0x80}},
 		{name: "empty", in: nil},
 		{name: "past the nine bytes the format allows", in: bytes.Repeat([]byte{0x80}, 12)},
+		{name: "a tenth byte that would end it", in: append(bytes.Repeat([]byte{0x80}, 9), 0x01)},
+		{name: "nine bytes, the most the format allows", in: append(bytes.Repeat([]byte{0x80}, 8), 0x01), want: 1 << 56, width: 9},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -174,10 +176,16 @@ func TestNewReaderBoundsWhatAStreamMayDeclare(t *testing.T) {
 		{name: "xz 512 MiB dictionary", codec: XZ, data: xzStream(34, false), refused: true},
 		{name: "xz 64 MiB dictionary, what xz -9 declares", codec: XZ, data: xzStream(28, true)},
 		{name: "xz 8 MiB dictionary, what xz -6 declares", codec: XZ, data: xzStream(22, false)},
+		{name: "xz 256 MiB dictionary, the limit itself", codec: XZ, data: xzStream(32, false)},
+		{name: "xz 384 MiB dictionary, the step past the limit", codec: XZ, data: xzStream(33, false), refused: true},
 		{name: "zstd 512 MiB window", codec: ZSTD, data: zstdFrame(19, 0), refused: true},
 		{name: "zstd 1.5 TiB window", codec: ZSTD, data: zstdFrame(30, 4), refused: true},
 		{name: "zstd 128 MiB window, the limit itself", codec: ZSTD, data: zstdFrame(17, 0)},
 		{name: "zstd 2 MiB window, what zstd -3 declares", codec: ZSTD, data: zstdFrame(11, 0)},
+		// The mantissa adds eighths of the base: 64 MiB and seven eighths is
+		// 120 MiB, and 128 MiB and one eighth is 144 MiB.
+		{name: "zstd 120 MiB window, the largest mantissa under the limit", codec: ZSTD, data: zstdFrame(16, 7)},
+		{name: "zstd 144 MiB window, one eighth past the limit", codec: ZSTD, data: zstdFrame(17, 1), refused: true},
 		// A file named for a codec that is not what it holds is refused for
 		// what it is, not for a size it never declared: the bytes below would
 		// read as a 4 GiB dictionary if the magic were not checked first.
