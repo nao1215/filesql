@@ -70,7 +70,7 @@ Efficacy (killed / (killed + lived)) measured on 2026-11-19, the first full run.
 | `internal/atomicwrite` | 35 | 1 | 0 | 97.22% |
 | `internal/parser/ach` | 214 | 34 | 0 | 86.29% |
 | `internal/parser/wire` | 367 | 16 | 0 | 95.82% |
-| `dialect/internal/parser` | 520 | 35 | 18 | 93.69% |
+| `dialect/internal/parser` | 518 | 35 | 20 | 93.67% |
 | `dialect/internal/lower` | 415 | 20 | 2 | 95.40% |
 | `dialect/internal/token` | 170 | 72 | 4 | 70.25% |
 | `dialect/internal/render` | 199 | 17 | 0 | 92.13% |

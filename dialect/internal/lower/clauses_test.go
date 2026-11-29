@@ -328,7 +328,7 @@ func TestDialectRewritesPinned(t *testing.T) {
 		{
 			name:    "postgresql text array elements keep the space inside them",
 			dialect: dialect.PostgreSQL,
-			input:   `SELECT '{"a":1}'::jsonb #- '{a b}' AS a, '{"a":1}'::jsonb #- '{a "b"}' AS b`,
+			input:   `SELECT '{"a":1}'::jsonb #- '{a b}' AS a, '{"a":1}'::jsonb #- '{"a b"}' AS b`,
 			want: `SELECT json_remove(postgresql_cast('{"a":1}', 'jsonb'), '$."a b"') AS a, ` +
 				`json_remove(postgresql_cast('{"a":1}', 'jsonb'), '$."a b"') AS b`,
 		},

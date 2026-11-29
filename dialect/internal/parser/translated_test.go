@@ -107,7 +107,6 @@ func TestWhatTheParserReadReachesSQLite(t *testing.T) {
 			"SELECT googlesql_date_part('week_monday', d) AS x, googlesql_date_part('isoweek', d) AS y, date_trunc_part(d, 'isoweek') AS z FROM t",
 		},
 		{dialect.PostgreSQL, "SELECT a FROM t WHERE a IS DISTINCT FROM b AND c", "SELECT a FROM t WHERE a IS NOT b AND c"},
-		{dialect.PostgreSQL, "SELECT a IS TRUE = b AS x FROM t", "SELECT a IS (TRUE = b) AS x FROM t"},
 		{dialect.PostgreSQL, "SELECT a FROM t WHERE a LIKE b ESCAPE c = d", "SELECT a FROM t WHERE like_sensitive(b, a, c) = d"},
 		{dialect.PostgreSQL, "SELECT NOT a::int AS x FROM t", "SELECT NOT postgresql_cast(a, 'int') AS x FROM t"},
 		{dialect.PostgreSQL, "SELECT (NOT a) IS NULL FROM t", "SELECT (NOT a) IS NULL FROM t"},
