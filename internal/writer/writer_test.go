@@ -658,3 +658,88 @@ func TestTextIsRefusedWhenItIsNotUTF8(t *testing.T) {
 		})
 	}
 }
+
+// TestRefusalsNameTheColumn pins how a refusal names the column it is about:
+// by the name the header gave it, by its position past the end of the header
+// or where the header left it unnamed, and by its position when the name itself
+// is what cannot be read.
+func TestRefusalsNameTheColumn(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		format Format
+		header []string
+		record []string
+		want   string
+	}{
+		{name: "a named column", format: FormatCSV, header: []string{"a", "b"}, record: []string{"1", "\xff"}, want: `column "b" holds`},
+		{name: "a column past the header", format: FormatJSONL, header: []string{"a"}, record: []string{"1", "\xff"}, want: "column 2 holds"},
+		{name: "a column the header left unnamed", format: FormatLTSV, header: []string{"a", ""}, record: []string{"1", "\xff"}, want: "column 2 holds"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			var out bytes.Buffer
+			w := New(&out, tt.format, Options{})
+			if err := w.Header(tt.header); err != nil {
+				t.Fatalf("Header = %v", err)
+			}
+			err := w.Record(tt.record)
+			var werr *Error
+			if !errors.As(err, &werr) {
+				t.Fatalf("Record = %v, want a *writer.Error", err)
+			}
+			if !strings.Contains(werr.Msg, tt.want) {
+				t.Errorf("Msg = %q, want it to contain %q", werr.Msg, tt.want)
+			}
+		})
+	}
+
+	t.Run("a column name that is not UTF-8", func(t *testing.T) {
+		t.Parallel()
+
+		err := New(&bytes.Buffer{}, FormatCSV, Options{}).Header([]string{"a", "b\xff"})
+		var werr *Error
+		if !errors.As(err, &werr) {
+			t.Fatalf("Header = %v, want a *writer.Error", err)
+		}
+		if !strings.Contains(werr.Msg, "the name of column 2 is not valid UTF-8") {
+			t.Errorf("Msg = %q, want it to name the column by its position", werr.Msg)
+		}
+	})
+}
+
+// TestAnUnnamedColumnIsWrittenWhereALabelCarriesIt pins the two formats that
+// write a column without a name: LTSV writes the empty label beside the value,
+// and JSONL writes no header at all.
+func TestAnUnnamedColumnIsWrittenWhereALabelCarriesIt(t *testing.T) {
+	t.Parallel()
+
+	for _, format := range []Format{FormatLTSV, FormatJSONL} {
+		if err := New(&bytes.Buffer{}, format, Options{}).Header([]string{"a", ""}); err != nil {
+			t.Errorf("Header with an unnamed column in format %v = %v, want it written", format, err)
+		}
+	}
+	for _, format := range []Format{FormatCSV, FormatTSV} {
+		if err := New(&bytes.Buffer{}, format, Options{}).Header([]string{"a", ""}); err == nil {
+			t.Errorf("Header with an unnamed column in format %v was written, want it refused", format)
+		}
+	}
+}
+
+// TestTSVRecordRefusesAFieldThatStartsWithASeparator covers the first byte of a
+// field, where a tab or a line break is as unrepresentable as anywhere else.
+func TestTSVRecordRefusesAFieldThatStartsWithASeparator(t *testing.T) {
+	t.Parallel()
+
+	for _, field := range []string{"\tx", "\nx", "\rx"} {
+		var out bytes.Buffer
+		err := TSVRecord(&out, []string{field}, "\n")
+		var werr *Error
+		if !errors.As(err, &werr) || werr.Kind != KindUnrepresentable {
+			t.Errorf("TSVRecord(%q) = %v, want KindUnrepresentable", field, err)
+		}
+	}
+}

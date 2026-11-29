@@ -111,14 +111,14 @@ jobs:
           - {package: ./dialect/internal/token, floor: 70}
           - {package: ./dialect/internal/render, floor: 91}
           - {package: ./internal/reader, floor: 77}
-          - {package: ./internal/parser, floor: 91}
+          - {package: ./internal/parser, floor: 99}
           - {package: ./internal/parser/ach, floor: 86}
-          - {package: ./internal/parser/wire, floor: 95}
+          - {package: ./internal/parser/wire, floor: 97}
           - {package: ./internal/infer, floor: 98}
-          - {package: ./internal/codec, floor: 85}
-          - {package: ./internal/textin, floor: 79}
-          - {package: ./internal/writer, floor: 86}
-          - {package: ./internal/atomicwrite, floor: 97}
+          - {package: ./internal/codec, floor: 89}
+          - {package: ./internal/textin, floor: 82}
+          - {package: ./internal/writer, floor: 95}
+          - {package: ./internal/atomicwrite, floor: 99}
           - {package: ./prep, floor: 92}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -837,3 +837,21 @@ func TestCommitByCopyKeepsBackupWhenRestoreFails(t *testing.T) {
 	require.NoError(t, readErr)
 	require.Equal(t, "precious", string(original))
 }
+
+// TestCommitStagedFile_ReportsTheRenameWhenNothingIsInTheWay pins the case the
+// copy fallback cannot help: the rename failed and no destination exists to be
+// copied over, so the caller is told why the rename failed rather than why a
+// copy of a missing file did.
+func TestCommitStagedFile_ReportsTheRenameWhenNothingIsInTheWay(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	err := commitStagedFile(filepath.Join(dir, "missing.tmp"), filepath.Join(dir, "out.csv"))
+	var linkErr *os.LinkError
+	require.ErrorAs(t, err, &linkErr)
+	assert.Equal(t, "rename", linkErr.Op)
+
+	entries, readErr := os.ReadDir(dir)
+	require.NoError(t, readErr)
+	assert.Empty(t, entries, "a failed commit leaves nothing behind")
+}

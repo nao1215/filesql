@@ -150,6 +150,13 @@ func TestUTF16ValidatingReaderVerdictIndependentOfChunking(t *testing.T) {
 		{name: "an unpaired low surrogate", units: []uint16{0xDC00, 'a'}, valid: false},
 		{name: "two high surrogates", units: []uint16{0xD800, 0xD800}, valid: false},
 		{name: "a high surrogate at the end", units: []uint16{'a', 0xD800}, valid: false},
+		// The ends of the two surrogate ranges, where a bound written one off
+		// would read a pair as two unpaired halves or let a half through.
+		{name: "the first high and the first low surrogate", units: []uint16{0xD800, 0xDC00}, valid: true},
+		{name: "the last high and the last low surrogate", units: []uint16{0xDBFF, 0xDFFF}, valid: true},
+		{name: "the last high surrogate unpaired", units: []uint16{0xDBFF, 'a'}, valid: false},
+		{name: "the last low surrogate unpaired", units: []uint16{'a', 0xDFFF}, valid: false},
+		{name: "the units around the surrogates", units: []uint16{0xD7FF, 0xE000}, valid: true},
 	}
 
 	for _, littleEndian := range []bool{true, false} {

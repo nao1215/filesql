@@ -3538,3 +3538,54 @@ func TestComparisonTagMessageSpellsItsParameter(t *testing.T) {
 		})
 	}
 }
+
+// TestValidatorsOnTheEdgesOfTheirRanges pins the first and last character each
+// character-class validator accepts and the ones just outside them, the ends of
+// the port range, and the shortest and longest card numbers. A bound written one
+// off moves exactly these values across the line.
+func TestValidatorsOnTheEdgesOfTheirRanges(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		tag   string
+		value string
+		valid bool
+	}{
+		{"alpha", "azAZ", true},
+		{"alpha", "`", false},
+		{"alpha", "{", false},
+		{"alpha", "@", false},
+		{"alpha", "[", false},
+		{"alphanum", "a0Z9", true},
+		{"alphanum", "/", false},
+		{"alphanum", ":", false},
+		{"numeric", "09", true},
+		{"numeric", "/", false},
+		{"numeric", ":", false},
+		{"ascii", "\x00\x7f", true},
+		{"ascii", "\u0080", false},
+		{"printascii", " ~", true},
+		{"printascii", "\x1f", false},
+		{"printascii", "\x7f", false},
+		{"hostname_port", "example.com:1", true},
+		{"hostname_port", "example.com:65535", true},
+		{"hostname_port", "example.com:0", false},
+		{"hostname_port", "example.com:65536", false},
+		{"credit_card", "411111111117", true},
+		{"credit_card", "4111111111111111110", true},
+		{"credit_card", "41111111112", false},
+		{"credit_card", "41111111111111111115", false},
+		{"credit_card", "411 111 111 117", true},
+		{"credit_card", "41 1111111117", false},
+	}
+	for _, tt := range tests {
+		vals, _, err := parseValidateTag(tt.tag, false)
+		if err != nil {
+			t.Fatalf("parseValidateTag(%q) error = %v", tt.tag, err)
+		}
+		tag, msg := vals.Validate(tt.value)
+		if got := tag == "" && msg == ""; got != tt.valid {
+			t.Errorf("%s(%q): valid = %v (tag %q, msg %q), want %v", tt.tag, tt.value, got, tag, msg, tt.valid)
+		}
+	}
+}
