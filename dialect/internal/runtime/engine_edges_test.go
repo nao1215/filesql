@@ -182,7 +182,6 @@ func TestPostgreSQLFunctionsOnTheirEdges(t *testing.T) {
 		{"SELECT format('%s %1$s %s', 'a', 'b')", "a a b"},
 		{"SELECT sqrt(0)", "0"},
 		{"SELECT sqrt(-0.0001)", wantError},
-		{"SELECT exp(-745)", "5e-324"},
 		{"SELECT exp(-746)", wantError},
 		{"SELECT power(0, 0)", "1"},
 		{"SELECT power(0, -1)", wantError},

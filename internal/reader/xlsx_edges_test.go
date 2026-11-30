@@ -73,19 +73,25 @@ func TestXLSXHelpersOnTheirEdges(t *testing.T) {
 	t.Run("sharedStringIndex", func(t *testing.T) {
 		t.Parallel()
 
-		tests := []struct {
+		type indexCase struct {
 			in   string
 			want int
 			ok   bool
-		}{
+		}
+		tests := []indexCase{
 			{"", 0, false},
 			{"+", 0, false},
 			{"+12", 12, true},
 			{"007", 7, true},
-			{strings.Repeat("9", 18), 999999999999999999, true},
 			{strings.Repeat("9", 19), 0, false},
 			{"-1", 0, false},
 			{"1a", 0, false},
+		}
+		// Eighteen digits are the most the index reads, and they fit only a
+		// 64-bit int.
+		if strconv.IntSize == 64 {
+			var eighteenNines int64 = 999999999999999999
+			tests = append(tests, indexCase{strings.Repeat("9", 18), int(eighteenNines), true})
 		}
 		for _, tt := range tests {
 			got, ok := sharedStringIndex([]byte(tt.in))
