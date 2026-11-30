@@ -1,0 +1,347 @@
+package reader
+
+import (
+	"errors"
+	"io"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// readText reads body as format and collects every record it emits.
+func readText(t *testing.T, body string, format Format, opts Options) (Result, [][]string, error) {
+	t.Helper()
+	var records [][]string
+	result, err := Read(strings.NewReader(body), format, opts, func(c *Chunk) error {
+		records = append(records, c.Records...)
+		return nil
+	})
+	return result, records, err
+}
+
+// TestCSVRecordsThatEndWithoutATerminator pins the records a CSV reader builds
+// when the file stops right after a delimiter or a closing quote, and the line
+// number a syntax error names on a last line that has no line feed.
+func TestCSVRecordsThatEndWithoutATerminator(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		body string
+		want [][]string
+	}{
+		{"a delimiter is the last byte", "a,b\n1,", [][]string{{"1", ""}}},
+		{"a closing quote is the last byte", "a,b\n1,\"x\"", [][]string{{"1", "x"}}},
+		{"an empty quoted field is the last thing", "a,b\n1,\"\"", [][]string{{"1", ""}}},
+		{"an empty quoted field comes first", "a,b\n\"\",2\n", [][]string{{"", "2"}}},
+		{"a closing quote before CRLF", "a,b\n\"x\",\"y\"\r\n", [][]string{{"x", "y"}}},
+		{"a blank CRLF line is no record", "a,b\r\n\r\n1,2\r\n", [][]string{{"1", "2"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			_, records, err := readText(t, tt.body, FormatCSV, Options{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, records)
+		})
+	}
+
+	t.Run("a quote never closed on the last line names that line", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := readText(t, "a,b\n1,2\n3,\"x", FormatCSV, Options{})
+		require.ErrorIs(t, err, ErrCSVSyntax)
+		assert.Contains(t, err.Error(), "line 3:")
+	})
+
+	t.Run("a carriage return after a closing quote that ends nothing is refused", func(t *testing.T) {
+		t.Parallel()
+
+		reader := NewCSVReader(strings.NewReader("\"x\"\ry\n"))
+		_, err := reader.Read()
+		require.ErrorIs(t, err, ErrCSVSyntax)
+		assert.Contains(t, err.Error(), "after a closing quote")
+	})
+}
+
+// TestDelimitedRecordAtTheLimitLoads pins that the bound on one record is the
+// largest record that loads, not the smallest one refused, for CSV, TSV and
+// JSONL alike.
+func TestDelimitedRecordAtTheLimitLoads(t *testing.T) {
+	t.Parallel()
+
+	const limit = 64
+	for name, tt := range map[string]struct {
+		format Format
+		line   string
+	}{
+		"csv":   {FormatCSV, strings.Repeat("x", limit-1) + "\n"},
+		"tsv":   {FormatTSV, strings.Repeat("x", limit-1) + "\n"},
+		"jsonl": {FormatJSONL, `"` + strings.Repeat("x", limit-3) + `"` + "\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.Len(t, tt.line, limit)
+			body := tt.line
+			if tt.format != FormatJSONL {
+				body = "h\n" + tt.line
+			}
+			_, records, err := readText(t, body, tt.format, Options{maxRecord: limit})
+			require.NoError(t, err)
+			assert.Len(t, records, 1)
+
+			_, _, err = readText(t, strings.Replace(body, "x", "xx", 1), tt.format, Options{maxRecord: limit})
+			assert.ErrorIs(t, err, ErrRecordTooLong)
+		})
+	}
+}
+
+// TestDelimitedReadCountsAndNumbersItsRows pins the row numbers Reconcile is
+// handed, the totals the result reports, and that a ragged record with no
+// Reconcile is kept as it came.
+func TestDelimitedReadCountsAndNumbersItsRows(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Reconcile sees only the ragged records, numbered from one", func(t *testing.T) {
+		t.Parallel()
+
+		var seen []int
+		opts := Options{Reconcile: func(record []string, want, rowNum int) ([]string, bool, error) {
+			seen = append(seen, rowNum)
+			if rowNum == 3 {
+				return nil, true, nil
+			}
+			return append(record, make([]string, want-len(record))...), false, nil
+		}}
+		result, records, err := readText(t, "a,b\n1,2\n3\n4\n5,6\n", FormatCSV, opts)
+		require.NoError(t, err)
+		assert.Equal(t, []int{2, 3}, seen)
+		assert.Equal(t, [][]string{{"1", "2"}, {"3", ""}, {"5", "6"}}, records)
+		assert.Equal(t, 4, result.Total)
+		assert.Equal(t, 1, result.Skipped)
+		assert.Equal(t, 3, result.Rows)
+	})
+
+	t.Run("a ragged record with no Reconcile is kept as it came", func(t *testing.T) {
+		t.Parallel()
+
+		_, records, err := readText(t, "a,b\n1\n", FormatCSV, Options{})
+		require.NoError(t, err)
+		assert.Equal(t, [][]string{{"1"}}, records)
+	})
+
+	t.Run("an input with nothing in it is empty, not malformed", func(t *testing.T) {
+		t.Parallel()
+
+		for _, format := range []Format{FormatCSV, FormatTSV} {
+			_, _, err := readText(t, "", format, Options{})
+			require.ErrorIs(t, err, ErrEmptyData)
+			assert.NotErrorIs(t, err, ErrParsing)
+		}
+	})
+
+	t.Run("a blank first line is passed over before the header", func(t *testing.T) {
+		t.Parallel()
+
+		result, records, err := readText(t, "\n  \na\tb\n1\t2\n", FormatTSV, Options{})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a", "b"}, result.Header)
+		assert.Equal(t, [][]string{{"1", "2"}}, records)
+	})
+}
+
+// TestTSVBlankLines pins that a blank line is a record only in a file of one
+// column, and that a TSV reader made directly reads with the default bound.
+func TestTSVBlankLines(t *testing.T) {
+	t.Parallel()
+
+	t.Run("one column keeps a blank line as its empty value", func(t *testing.T) {
+		t.Parallel()
+
+		_, records, err := readText(t, "a\n1\n\n2\n", FormatTSV, Options{})
+		require.NoError(t, err)
+		assert.Equal(t, [][]string{{"1"}, {""}, {"2"}}, records)
+	})
+
+	t.Run("two columns pass over a blank line", func(t *testing.T) {
+		t.Parallel()
+
+		_, records, err := readText(t, "a\tb\n1\t2\n\n3\t4\n", FormatTSV, Options{})
+		require.NoError(t, err)
+		assert.Equal(t, [][]string{{"1", "2"}, {"3", "4"}}, records)
+	})
+
+	t.Run("a reader made directly reads a line", func(t *testing.T) {
+		t.Parallel()
+
+		record, err := NewTSVReader(strings.NewReader("a\tb\n")).Read()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"a", "b"}, record)
+	})
+}
+
+// TestColumnHelpersOnTheirEdges pins the helpers a header goes through at the
+// edges of what they accept: the widest table, the positions their messages
+// name, and the letters at either end of the ASCII range.
+func TestColumnHelpersOnTheirEdges(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, ValidateColumnCount(MaxColumns))
+	require.ErrorIs(t, ValidateColumnCount(MaxColumns+1), ErrUnsupportedFormat)
+
+	err := ValidateColumnNames([]string{"a", "b", "A"})
+	require.ErrorIs(t, err, ErrDuplicateColumn)
+	assert.Contains(t, err.Error(), "(column 3)")
+
+	err = ValidateColumnNames([]string{"a", "b\x00"})
+	require.ErrorIs(t, err, ErrInvalidData)
+	assert.Contains(t, err.Error(), "column 2,")
+
+	assert.Equal(t, "az@[`{", ASCIIFold("AZ@[`{"))
+	assert.Equal(t, []string{"a", "column_2"}, NameBlankColumns([]string{"a", ""}))
+	assert.Equal(t, []string{"a", "b"}, NameBlankColumns([]string{"a", "b"}))
+	// A blank column's name moves along past every name the header wrote.
+	assert.Equal(t, []string{"column_2", "column_2_2"}, NameBlankColumns([]string{"column_2", ""}))
+	assert.Equal(t, []string{"column_2_2", "column_2_3", "column_2"},
+		NameBlankColumns([]string{"column_2_2", "", "column_2"}))
+}
+
+// TestLTSVCountsAndNumbersItsRows pins the row numbers Unlabeled is handed and
+// the totals the result reports, a skipped record included, and the position a
+// NUL in a label is reported at.
+func TestLTSVCountsAndNumbersItsRows(t *testing.T) {
+	t.Parallel()
+
+	var seen []int
+	opts := Options{Unlabeled: func(_ []string, rowNum int) (bool, error) {
+		seen = append(seen, rowNum)
+		return true, nil
+	}}
+	result, records, err := readText(t, "a:1\n\nstray\na:2\tb:3\n", FormatLTSV, opts)
+	require.NoError(t, err)
+	assert.Equal(t, []int{2}, seen)
+	assert.Equal(t, 3, result.Total)
+	assert.Equal(t, 1, result.Skipped)
+	assert.Equal(t, 2, result.Rows)
+	assert.Len(t, records, 2)
+
+	_, _, err = readText(t, "a:1\tb\x00:2\n", FormatLTSV, Options{})
+	require.ErrorIs(t, err, ErrInvalidData)
+	assert.Contains(t, err.Error(), "column 2,")
+}
+
+// TestJSONReportsWhereItStopped pins the element and line numbers a JSON read
+// names, how it words data after the array, and that a blank JSONL line is no
+// value.
+func TestJSONReportsWhereItStopped(t *testing.T) {
+	t.Parallel()
+
+	t.Run("an element past the limit is named by its position", func(t *testing.T) {
+		t.Parallel()
+
+		body := `[1,2,"` + strings.Repeat("x", 4096) + `"]`
+		_, _, err := readText(t, body, FormatJSON, Options{maxRecord: 1024})
+		require.ErrorIs(t, err, ErrRecordTooLong)
+		assert.Contains(t, err.Error(), "element 3 ")
+	})
+
+	t.Run("a value after the array is invalid data of its own", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := readText(t, `[1] 2`, FormatJSON, Options{})
+		require.ErrorIs(t, err, ErrInvalidData)
+		assert.Equal(t, "unexpected data after JSON array", err.Error())
+	})
+
+	t.Run("a stray close after the array carries the decoder's reason", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := readText(t, `[1]]`, FormatJSON, Options{})
+		require.ErrorIs(t, err, ErrInvalidData)
+		assert.True(t, strings.HasPrefix(err.Error(), "unexpected data after JSON array: "), err.Error())
+	})
+
+	t.Run("a JSONL line that is not JSON is named by its number", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := readText(t, "1\n\n{\n", FormatJSONL, Options{})
+		require.ErrorIs(t, err, ErrInvalidData)
+		assert.Contains(t, err.Error(), "line 3:")
+	})
+
+	t.Run("a blank JSONL line is passed over", func(t *testing.T) {
+		t.Parallel()
+
+		result, records, err := readText(t, "1\n\n  \n2\n", FormatJSONL, Options{})
+		require.NoError(t, err)
+		assert.Equal(t, [][]string{{"1"}, {"2"}}, records)
+		assert.Equal(t, 2, result.Total)
+	})
+
+	t.Run("a JSONL source that fails is a parse error", func(t *testing.T) {
+		t.Parallel()
+
+		cause := errors.New("disk gone")
+		_, err := Read(&failingReader{data: "1\n", err: cause}, FormatJSONL, Options{}, func(*Chunk) error { return nil })
+		require.ErrorIs(t, err, cause)
+		assert.ErrorIs(t, err, ErrParsing)
+	})
+}
+
+// TestEveryFormatPassesOnTheLastChunksRefusal pins that the error emit returns
+// for the chunk a read hands over last ends the read with that error, in every
+// text format.
+func TestEveryFormatPassesOnTheLastChunksRefusal(t *testing.T) {
+	t.Parallel()
+
+	refused := errors.New("emit refused")
+	for name, tt := range map[string]struct {
+		format Format
+		body   string
+	}{
+		"csv":   {FormatCSV, "a\n1\n"},
+		"tsv":   {FormatTSV, "a\n1\n"},
+		"ltsv":  {FormatLTSV, "a:1\n"},
+		"json":  {FormatJSON, "[1]"},
+		"jsonl": {FormatJSONL, "1\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Read(strings.NewReader(tt.body), tt.format, Options{}, func(*Chunk) error { return refused })
+			assert.ErrorIs(t, err, refused)
+		})
+	}
+}
+
+// oneShotErrorReader hands over its data with err once, and io.EOF after that,
+// the way a source fails a single read and then has nothing more.
+type oneShotErrorReader struct {
+	data string
+	err  error
+	done bool
+}
+
+func (o *oneShotErrorReader) Read(p []byte) (int, error) {
+	if o.done {
+		return 0, io.EOF
+	}
+	o.done = true
+	return copy(p, o.data), o.err
+}
+
+// TestNormalizeLineEndingsReplaysTheErrorItsPeekTook pins that an error the
+// source returns only once, to the peek that decides the line endings, still
+// reaches the reader after the bytes that came with it.
+func TestNormalizeLineEndingsReplaysTheErrorItsPeekTook(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("source failed once")
+	got, err := io.ReadAll(NormalizeLineEndings(&oneShotErrorReader{data: "a,b\n", err: cause}, FormatCSV))
+	require.ErrorIs(t, err, cause)
+	assert.Equal(t, "a,b\n", string(got))
+}
