@@ -105,14 +105,14 @@ jobs:
         include:
           - {package: ., floor: 89}
           - {package: ./dialect, floor: 99}
-          - {package: ./dialect/internal/runtime, floor: 85}
+          - {package: ./dialect/internal/runtime, floor: 89}
           - {package: ./dialect/internal/parser, floor: 92}
           - {package: ./dialect/internal/lower, floor: 94}
           - {package: ./dialect/internal/token, floor: 70}
           - {package: ./dialect/internal/render, floor: 91}
-          - {package: ./internal/reader, floor: 77}
+          - {package: ./internal/reader, floor: 88}
           - {package: ./internal/parser, floor: 99}
-          - {package: ./internal/parser/ach, floor: 86}
+          - {package: ./internal/parser/ach, floor: 93}
           - {package: ./internal/parser/wire, floor: 97}
           - {package: ./internal/infer, floor: 98}
           - {package: ./internal/codec, floor: 89}
