@@ -171,21 +171,21 @@ func TestAHandBuiltRowPastTheLastAddendaIsSkipped(t *testing.T) {
 			}
 			row[findHeaderIndex(t, ts.iatAddenda.Headers, "addenda_index")] = strconv.Itoa(past)
 			ts.iatAddenda.Records = [][]string{row}
-			var before17 []string
+			before17 := make([]string, 0, len(entry.Addenda17))
 			for _, a := range entry.Addenda17 {
 				before17 = append(before17, a.PaymentRelatedInformation)
 			}
-			var before18 []string
+			before18 := make([]string, 0, len(entry.Addenda18))
 			for _, a := range entry.Addenda18 {
 				before18 = append(before18, a.ForeignCorrespondentBankName)
 			}
 
 			require.NoError(t, ts.applyIATAddendaModifications(file))
-			var after17 []string
+			after17 := make([]string, 0, len(entry.Addenda17))
 			for _, a := range entry.Addenda17 {
 				after17 = append(after17, a.PaymentRelatedInformation)
 			}
-			var after18 []string
+			after18 := make([]string, 0, len(entry.Addenda18))
 			for _, a := range entry.Addenda18 {
 				after18 = append(after18, a.ForeignCorrespondentBankName)
 			}
