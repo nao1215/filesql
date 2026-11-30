@@ -3,6 +3,7 @@ package runtime
 import (
 	"fmt"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/nao1215/filesql/dialect/internal/dialects"
@@ -1045,4 +1046,28 @@ func TestNumbersPastTheRangeOfADouble(t *testing.T) {
 			t.Errorf("%s answered %v, want a refusal", query, got)
 		}
 	}
+}
+
+// TestMySQLExportSetAndRegexpInstrBounds pins two bounds read from MySQL 8.4.11:
+// EXPORT_SET writes all 64 bits for a negative count as it does for one past 64,
+// and REGEXP_INSTR refuses a position one past the end of a non-empty subject,
+// where REGEXP_SUBSTR and REGEXP_REPLACE find nothing there.
+func TestMySQLExportSetAndRegexpInstrBounds(t *testing.T) {
+	t.Parallel()
+	all64 := "Y,N,Y" + strings.Repeat(",N", 61)
+	checkEngineAnswers(t, dialects.MySQL, []engineCase{
+		{"SELECT EXPORT_SET(5, 'Y', 'N', ',', -1)", all64},
+		{"SELECT EXPORT_SET(5, 'Y', 'N', ',', -2)", all64},
+		{"SELECT EXPORT_SET(5, 'Y', 'N', ',', 65)", all64},
+		{"SELECT EXPORT_SET(5, 'Y', 'N', ',', 0)", ""},
+		{"SELECT EXPORT_SET(5, 'Y', 'N', ',', 1)", "Y"},
+		{"SELECT REGEXP_INSTR('abc', 'c', 3)", "3"},
+		{"SELECT REGEXP_INSTR('abc', 'c', 4)", wantError},
+		{"SELECT REGEXP_INSTR('abc', 'c', 5)", wantError},
+		{"SELECT REGEXP_INSTR('aé', 'é', 3)", wantError},
+		{"SELECT REGEXP_INSTR('aé', 'x', 2)", "0"},
+		{"SELECT REGEXP_INSTR('', 'x', 1)", "0"},
+		{"SELECT REGEXP_SUBSTR('abc', 'c', 4)", wantNull},
+		{"SELECT REGEXP_REPLACE('abc', 'c', 'x', 4)", "abc"},
+	})
 }

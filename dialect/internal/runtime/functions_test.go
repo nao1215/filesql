@@ -3589,3 +3589,60 @@ func TestTheWindowAndAggregateSurfaceAnswers(t *testing.T) {
 		}
 	}
 }
+
+// TestMySQLTimeReadsTheTimeAtTheFront pins TIME() on a value that carries more
+// than a time, read from MySQL 8.4.11: a fraction past six digits rounds on the
+// seventh, a carry past midnight runs into hour 24, and a time followed by
+// other characters is the time at the front. A value whose only clock is an
+// hour with no minutes is the number at its front, as before.
+func TestMySQLTimeReadsTheTimeAtTheFront(t *testing.T) {
+	t.Parallel()
+	checkEngineAnswers(t, dialects.MySQL, []engineCase{
+		{"SELECT TIME('10:00:00.1234567')", "10:00:00.123457"},
+		{"SELECT TIME('10:00:00.9999999')", "10:00:01.000000"},
+		{"SELECT TIME('2020-01-01 10:00:00.1234567')", "10:00:00.123457"},
+		{"SELECT TIME('2020-01-01 23:59:59.9999995')", "24:00:00.000000"},
+		{"SELECT TIME('13:45:59.1')", "13:45:59.1"},
+		{"SELECT TIME('13:45:59.1x')", "13:45:59.1"},
+		{"SELECT TIME(' 13:45:59.1x')", "13:45:59.1"},
+		{"SELECT TIME('13:45:59x')", "13:45:59"},
+		{"SELECT TIME('13:45x')", "13:45:00"},
+		{"SELECT TIME('13:4x')", "13:04:00"},
+		{"SELECT TIME('-1:2:3x')", "-01:02:03"},
+		{"SELECT TIME('100:00:00.5x')", "100:00:00.5"},
+		{"SELECT TIME('1:2:3.4567891x')", "01:02:03.456789"},
+		{"SELECT TIME('13:x')", "00:00:13"},
+		{"SELECT TIME('13x')", "00:00:13"},
+		{"SELECT TIME('abc')", wantNull},
+	})
+}
+
+// TestMySQLCountsReadAStringsLeadingInteger pins how MySQL 8.4.11 reads a
+// string given where a count goes: the integer at its front, with a fraction or
+// an exponent after it ignored, so '0.9e1' counts zero where the number 0.9e1
+// counts nine. LPAD and RPAD take exactly three arguments there.
+func TestMySQLCountsReadAStringsLeadingInteger(t *testing.T) {
+	t.Parallel()
+	checkEngineAnswers(t, dialects.MySQL, []engineCase{
+		{"SELECT LEFT('abcdef', '0.9e1')", ""},
+		{"SELECT LEFT('abcdef', 0.9e1)", "abcdef"},
+		{"SELECT LEFT('abcdef', '1e1')", "a"},
+		{"SELECT LEFT('abcdef', '2.9')", "ab"},
+		{"SELECT LEFT('abcdef', '2.9e1')", "ab"},
+		{"SELECT LEFT('abcdef', ' 3')", "abc"},
+		{"SELECT LEFT('abcdef', '3x')", "abc"},
+		{"SELECT LEFT('abcdef', '+2')", "ab"},
+		{"SELECT LEFT('abcdef', '-1')", ""},
+		{"SELECT LEFT('abcdef', 'x')", ""},
+		{"SELECT LEFT('abcdef', '.9e1')", ""},
+		{"SELECT RIGHT('abcdef', '0.9e1')", ""},
+		{"SELECT REPEAT('a', '1e1')", "a"},
+		{"SELECT LENGTH(SPACE('1e1'))", "1"},
+		{"SELECT LPAD('a', '1e1', 'x')", "a"},
+		{"SELECT LPAD('a', '2.9', 'x')", "xa"},
+		{"SELECT EXPORT_SET(5, 'Y', 'N', ',', '1e1')", "Y"},
+		{"SELECT LPAD('abc', 0)", wantError},
+		{"SELECT RPAD('abc', 0)", wantError},
+		{"SELECT LPAD('abc', 5, 'x')", "xxabc"},
+	})
+}
