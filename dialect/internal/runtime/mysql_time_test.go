@@ -680,3 +680,50 @@ func TestEveryDatetimeHelperStaysInsideTheRange(t *testing.T) {
 		})
 	}
 }
+
+// TestMySQLRoundsTheSeventhFractionDigit pins how a fraction written with more
+// than the six digits MySQL keeps is read: the seventh digit rounds the sixth,
+// carrying into the second, the day or the next year. Every want was read from
+// MySQL 8.4.11. MySQL's TIME parsing also looks past the seventh digit in a way
+// this package does not follow, so only seven-digit times are pinned for it.
+func TestMySQLRoundsTheSeventhFractionDigit(t *testing.T) {
+	t.Parallel()
+	checkEngineAnswers(t, dialects.MySQL, []engineCase{
+		{"SELECT MICROSECOND('2020-01-01 10:00:00.1234567')", "123457"},
+		{"SELECT MICROSECOND('2020-01-01 10:00:00.1234564')", "123456"},
+		{"SELECT MICROSECOND('2020-01-01 10:00:00.9999995')", "0"},
+		{"SELECT MICROSECOND('10:00:00.1234565')", "123457"},
+		{"SELECT TIMESTAMP('2020-01-01 10:00:00.1234567')", "2020-01-01 10:00:00.123457"},
+		{"SELECT TIMESTAMP('2020-01-01 10:00:00.1234564')", "2020-01-01 10:00:00.123456"},
+		{"SELECT TIMESTAMP('2020-01-01 10:00:00.123456789')", "2020-01-01 10:00:00.123457"},
+		{"SELECT TIMESTAMP('2020-01-01 00:00:00.00000049')", "2020-01-01 00:00:00.000000"},
+		{"SELECT TIMESTAMP('2020-01-01 00:00:00.00000050')", "2020-01-01 00:00:00.000001"},
+		{"SELECT TIMESTAMP('2020-12-31 23:59:59.9999995')", "2021-01-01 00:00:00.000000"},
+		{"SELECT TIMESTAMP('2020-01-01 10:00:00.1234567', '01:00:00.0000005')", "2020-01-01 11:00:00.123458"},
+		{"SELECT TIMESTAMP('2020-01-01 10:00:00.9999996', '00:00:01')", "2020-01-01 10:00:02.000000"},
+	})
+}
+
+// TestMySQLCompoundIntervalsReadTheirFields pins two rules of a compound
+// INTERVAL value read from MySQL 8.4.11: a value with more fields than its unit
+// names is NULL rather than its rightmost fields, and a microsecond field of six
+// or more digits is a count of microseconds while a shorter one is the fraction
+// it spells.
+func TestMySQLCompoundIntervalsReadTheirFields(t *testing.T) {
+	t.Parallel()
+	checkEngineAnswers(t, dialects.MySQL, []engineCase{
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:2:3' HOUR_MINUTE)", wantNull},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:2' HOUR_MINUTE)", "2020-01-01 01:02:00"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '2' HOUR_MINUTE)", "2020-01-01 00:02:00"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:2:3:4' DAY_SECOND)", "2020-01-02 02:03:04"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:2:3:4:5' DAY_SECOND)", wantNull},
+		{"SELECT DATE_ADD('2020-01-01', INTERVAL '1-2-3' YEAR_MONTH)", wantNull},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1 2:3:4.5.6' DAY_MICROSECOND)", wantNull},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1.5' SECOND_MICROSECOND)", "2020-01-01 00:00:01.500000"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1.000001' SECOND_MICROSECOND)", "2020-01-01 00:00:01.000001"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1.0000001' SECOND_MICROSECOND)", "2020-01-01 00:00:01.000001"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1.1234567' SECOND_MICROSECOND)", "2020-01-01 00:00:02.234567"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1.12345678' SECOND_MICROSECOND)", "2020-01-01 00:00:13.345678"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:1.1234567' MINUTE_MICROSECOND)", "2020-01-01 00:01:02.234567"},
+	})
+}

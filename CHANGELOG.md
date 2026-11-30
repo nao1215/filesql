@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Several MySQL answers now match MySQL 8.4.11. A fraction of a second written with more than six digits rounds on its seventh digit in `TIME()`, `TIMESTAMP()`, `MICROSECOND()` and time arithmetic, where it was truncated, so `TIME('10:00:00.1234567')` is `10:00:00.123457` and a carry past midnight in `TIME()` reaches hour 24. `TIME()` of a time followed by other characters reads the time at the front, so `TIME('13:45:59.1x')` is `13:45:59.1` rather than `00:00:13`. A compound `INTERVAL` with more fields than its unit names, such as `'1:2:3' HOUR_MINUTE`, is NULL instead of its rightmost fields, and a microsecond field of six or more digits is read as a count of microseconds. `EXPORT_SET` with a negative count writes all 64 bits instead of none. `REGEXP_INSTR` refuses a position one past the end of a non-empty subject. A string given where a count goes (`LEFT`, `REPEAT`, `SPACE`, `LPAD`, `EXPORT_SET` and others) counts the integer at its front, so `LEFT('abcdef', '0.9e1')` is empty and `'1e1'` counts one. `LPAD` and `RPAD` with two arguments are refused, as MySQL refuses them.
+
 ## [0.60.5] - 2026-11-27
 
 ### Changed

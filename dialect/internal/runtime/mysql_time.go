@@ -187,12 +187,22 @@ func parseSecondsField(s string) (int64, int64, bool) {
 const microsecondDigits = 6
 
 // parseFractionDigits reads a decimal fraction of a second as microseconds,
-// padding or truncating to the six digits dialects.MySQL keeps.
+// padding to the six digits dialects.MySQL keeps and rounding a longer one on
+// its seventh digit, so ".1234567" is 123457. A fraction that rounds up to a
+// whole second comes back as 1000000, which the caller adds as a second. MySQL
+// 8.4's TIME() also weighs the digits after the seventh, which this package does
+// not follow.
 func parseFractionDigits(fraction string) (int64, bool) {
 	if fraction == "" {
 		return 0, true
 	}
+	roundUp := false
 	if len(fraction) > microsecondDigits {
+		seventh := fraction[microsecondDigits]
+		if seventh < '0' || seventh > '9' {
+			return 0, false
+		}
+		roundUp = seventh >= '5'
 		fraction = fraction[:microsecondDigits]
 	}
 	n, ok := parseTimeField(fraction)
@@ -201,6 +211,9 @@ func parseFractionDigits(fraction string) (int64, bool) {
 	}
 	for i := len(fraction); i < microsecondDigits; i++ {
 		n *= 10
+	}
+	if roundUp {
+		n++
 	}
 	return n, true
 }
@@ -212,7 +225,8 @@ func parseFractionDigits(fraction string) (int64, bool) {
 //
 // dialects.MySQL separates the fields on any run of punctuation, and a value shorter
 // than the unit names is read from the right, so INTERVAL '1:10' DAY_SECOND is
-// a minute and ten seconds rather than a day and ten hours.
+// a minute and ten seconds rather than a day and ten hours. A value longer than
+// the unit names is NULL.
 func fnMySQLIntervalCompound(args []driver.Value) (driver.Value, error) {
 	if len(args) != 4 {
 		return nil, fmt.Errorf("dialect: compound interval helper expects 4 arguments, got %d", len(args))
@@ -242,7 +256,9 @@ func fnMySQLIntervalCompound(args []driver.Value) (driver.Value, error) {
 		return nil, nil
 	}
 	if len(components) > len(fields) {
-		components = components[len(components)-len(fields):]
+		// A value with more fields than its unit names is NULL, as dialects.MySQL
+		// answers: INTERVAL '1:2:3' HOUR_MINUTE has no hour and minute to read.
+		return nil, nil
 	}
 	// A short value names the rightmost fields, which is dialects.MySQL's rule.
 	fields = fields[len(fields)-len(components):]
@@ -320,10 +336,13 @@ func splitIntervalComponents(value string) []string {
 }
 
 // padMicroseconds reads a fractional-second field written with fewer than six
-// digits as the fraction it spells, so ".1" is 100000 microseconds.
+// digits as the fraction it spells, so ".1" is 100000 microseconds. A field of
+// six or more digits is a count of microseconds, which is how dialects.MySQL
+// reads it: '1.1234567' SECOND_MICROSECOND is one second and 1234567
+// microseconds.
 func padMicroseconds(digits string) string {
 	if len(digits) >= microsecondDigits {
-		return digits[:microsecondDigits]
+		return digits
 	}
 	return digits + strings.Repeat("0", microsecondDigits-len(digits))
 }
@@ -372,6 +391,10 @@ func fnMySQLTimestamp(args []driver.Value) (driver.Value, error) {
 	if !ok {
 		return nil, nil
 	}
+	tm = roundToMicrosecond(tm)
+	if !withinDateRange(tm) {
+		return nil, nil
+	}
 	scale := mysqlFractionDigits(args[0])
 	if len(args) == 1 {
 		return formatDateTimeValueScaled(tm, scale), nil
@@ -388,6 +411,17 @@ func fnMySQLTimestamp(args []driver.Value) (driver.Value, error) {
 		return nil, nil
 	}
 	return formatDateTimeValueScaled(moved, scale), nil
+}
+
+// roundToMicrosecond rounds tm to the microsecond on its seventh fraction digit,
+// which is how dialects.MySQL reads a datetime written with more than the six it
+// keeps: '10:00:00.1234567' is 10:00:00.123457.
+func roundToMicrosecond(tm time.Time) time.Time {
+	rounded := tm.Truncate(time.Microsecond)
+	if tm.Nanosecond()%1000 >= 500 {
+		rounded = rounded.Add(time.Microsecond)
+	}
+	return rounded
 }
 
 // fnMySQLConvertTZ implements CONVERT_TZ(dt, from, to) for the fixed offsets
