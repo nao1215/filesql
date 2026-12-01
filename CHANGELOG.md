@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Mutation testing runs gomagi instead of gremlins. A pull request still mutates the lines it changes and fails below 90%; the weekly run mutates the whole module in one job and fails below 86%, in place of one job and floor per package.
+
 ## [0.60.5] - 2026-11-27
 
 ### Changed

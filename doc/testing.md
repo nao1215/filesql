@@ -46,40 +46,41 @@ go test ./internal/parser -run '^$' -fuzz '^FuzzParseFormats$' -fuzztime 1m
 
 ## Mutation testing
 
-[gremlins](https://github.com/go-gremlins/gremlins) v0.6.0 changes one comparison, bound or arithmetic operator at a time and runs the package's tests; a mutant no test notices is a line the tests execute without checking. The `Mutation` workflow (`.github/workflows/mutation.yml`) mutates the lines a pull request changes, and every package once a week in one job per package.
+[gomagi](https://github.com/nao1215/gomagi) changes one comparison, bound, arithmetic or logical operator at a time and runs the tests that reach it; a mutant no test notices is a line the tests execute without checking. The `Mutation` workflow (`.github/workflows/mutation.yml`) mutates the lines a pull request changes, and the whole module once a week.
 
 ```sh
-gremlins unleash --workers 4 --timeout-coefficient 10 --exclude-files / ./internal/infer
-git config diff.context 0; git config diff.interHunkContext 0   # one hunk per edit, so --diff sees every changed line
-gremlins unleash --diff origin/main --workers 4 .
+go install github.com/nao1215/gomagi/cmd/gomagi@latest
+gomagi run ./...                        # the whole module
+gomagi run --diff origin/main ./...     # only the lines changed since origin/main
+gomagi run ./internal/infer             # one package
 ```
 
-`--exclude-files /` keeps a run to the one directory it is given. Run `--diff` from the module root, where the paths git prints match the files gremlins mutates.
+Score (killed / (killed + lived)) of the full run on 2026-12-01, which took 12m4s with `--workers 4` on a 32-CPU machine. A timed-out mutant is one whose tests no longer finish, counted apart from both:
 
-Efficacy (killed / (killed + lived)) measured on 2026-11-19, the first full run. A timed-out mutant is one whose tests no longer finish, counted apart from both:
+| Package | Killed | Lived | Not covered | Timed out | Score |
+|---|---|---|---|---|---|
+| `dialect/internal/runtime` | 2894 | 426 | 93 | 37 | 87.17% |
+| `internal/reader` | 932 | 134 | 35 | 27 | 87.43% |
+| `.` (root package) | 867 | 146 | 10 | 23 | 85.59% |
+| `dialect/internal/parser` | 653 | 95 | 166 | 32 | 87.30% |
+| `prep` | 627 | 67 | 1 | 4 | 90.35% |
+| `dialect/internal/lower` | 521 | 55 | 57 | 3 | 90.45% |
+| `internal/parser/wire` | 350 | 19 | 2 | 0 | 94.85% |
+| `dialect/internal/token` | 337 | 77 | 62 | 12 | 81.40% |
+| `internal/parser/ach` | 236 | 16 | 7 | 0 | 93.65% |
+| `dialect/internal/render` | 221 | 32 | 80 | 0 | 87.35% |
+| `internal/codec` | 104 | 17 | 1 | 2 | 85.95% |
+| `internal/infer` | 100 | 9 | 0 | 0 | 91.74% |
+| `internal/writer` | 56 | 3 | 4 | 0 | 94.92% |
+| `internal/textin` | 52 | 18 | 0 | 3 | 74.29% |
+| `internal/atomicwrite` | 39 | 0 | 0 | 0 | 100.00% |
+| `internal/parser` | 11 | 0 | 0 | 1 | 100.00% |
+| `dialect` | 3 | 0 | 0 | 0 | 100.00% |
+| all | 8003 | 1114 | 525 | 144 | 87.78% |
 
-| Package | Killed | Lived | Timed out | Efficacy |
-|---|---|---|---|---|
-| `.` (root package) | 798 | 94 | 10 | 89.46% |
-| `prep` | 623 | 41 | 2 | 93.83% |
-| `internal/infer` | 68 | 1 | 5 | 98.55% |
-| `internal/reader` | 727 | 81 | 15 | 89.98% |
-| `internal/codec` | 75 | 8 | 2 | 90.36% |
-| `internal/textin` | 40 | 8 | 3 | 83.33% |
-| `internal/writer` | 53 | 2 | 0 | 96.36% |
-| `internal/atomicwrite` | 36 | 0 | 0 | 100.00% |
-| `internal/parser/ach` | 235 | 13 | 0 | 94.76% |
-| `internal/parser/wire` | 376 | 7 | 0 | 98.17% |
-| `internal/parser` | 12 | 0 | 0 | 100.00% |
-| `dialect/internal/parser` | 518 | 35 | 20 | 93.67% |
-| `dialect/internal/lower` | 415 | 20 | 2 | 95.40% |
-| `dialect/internal/token` | 170 | 72 | 4 | 70.25% |
-| `dialect/internal/render` | 199 | 17 | 0 | 92.13% |
-| `dialect/internal/runtime` | 2559 | 256 | 12 | 90.91% |
+gomagi also inverts `&&` and `||`, `break` and `continue`, assignments and bitwise operators, which gremlins, used before, left out, so these scores are not comparable with the gremlins efficacy recorded before. The 10 mutants gomagi reports as not viable change a constant expression, such as `60 * microsPerSecond`, into one that does not compile.
 
-`internal/infer` was 79.73% before the edge cases in `TestNumericLiteralPredicatesOnTheirEdges` were added; the one mutant left changes `>=` to `>` at 2^63, where the conversion back to int64 fails either way. The row for the root package is the run of 2026-11-27. `internal/parser/ach` was 43.05% until its tables were written back through one field reader and `TestWriteBack_EveryColumnRoundTrips` edited every cell of every fixture, and 86.29% until the tests in `convert_edges_test.go` named the batch and entry one past the last and counted the addenda of an entry; most of the 13 mutants left fill cells that are already empty. The rows for `dialect/internal/parser`, `dialect/internal/lower` and `dialect/internal/render` are local runs of 2026-11-29. `dialect/internal/lower` was 76.88% (77.00% on the hosted runner) until `TestEveryClauseIsLowered` put a construct to rewrite in every clause the walk visits and the tests beside it pinned the dialect rules that choose between two spellings. `dialect/internal/render` was 76.17% until `TestRenderWritesEveryClauseBack` held each clause to an exact rendering, which the reparse test cannot do for a clause dropped both times. `dialect/internal/parser` was 77.15% until `TestWhatTheParserReadReachesSQLite` and `TestWhereTheParserStops` pinned what a query becomes, or the error and position it stops at, for the spellings one dialect reads and another refuses. The rows for `prep` and the `internal` packages other than `internal/reader`, `internal/infer` and `internal/parser/ach` are local runs of 2026-11-29, after `TestValidatorsOnTheEdgesOfTheirRanges`, `TestFieldCountMismatchNamesTheLine`, `TestValidateFieldWidthsReportsTruncationWhereverItSits`, `TestRefusalsNameTheColumn`, `TestAnUnnamedColumnIsWrittenWhereALabelCarriesIt`, `TestTSVRecordRefusesAFieldThatStartsWithASeparator` and `TestCommitStagedFile_ReportsTheRenameWhenNothingIsInTheWay` pinned the edges and error messages the mutants changed. The weekly run of 2026-11-29 had them at 92.33% (`prep`), 85.54% (`internal/codec`), 79.17% (`internal/textin`), 87.04% (`internal/writer`), 97.22% (`internal/atomicwrite`), 95.82% (`internal/parser/wire`) and 91.67% (`internal/parser`). The rows for `internal/reader` and `dialect/internal/runtime` are local runs of 2026-11-29 too. `internal/reader` was 77.53% until the `*_edges_test.go` tests held the XLSX, Parquet and delimited readers to the edges of their limits, row counts and line numbers. `dialect/internal/runtime` was 85.12% until `engine_edges_test.go` checked the PostgreSQL, MySQL and GoogleSQL helpers against answers read from PostgreSQL 17.11 and MySQL 8.4.11, and against calendar and integer arithmetic for GoogleSQL. Many of the mutants left there flip a boundary the code past it answers the same way, such as a pad length equal to the input's. The weekly run of 2026-11-22 measured `dialect` at 100%.
-
-Two gates hold these numbers. A pull request fails when the lines it changes reach 90% efficacy or less, set in `.gremlins.yaml` because gremlins v0.6.0 ignores the value of `--threshold-efficacy`. The weekly run fails a package that falls to the floor of its own score, which the workflow writes into a config file per package and passes with `--config`. A floor is the score of the 2026-11-22 run truncated to a whole percent (2026-11-27 for the root package). A score equal to its floor fails too: `dialect/internal/lower` scored exactly 77.00% against a floor of 77 and failed on 2026-11-29. A floor raised since then is one point below the truncated score, so a timeout more or a mutant less on the hosted runner does not fail a package whose tests did not change: `dialect/internal/lower` 94, `dialect/internal/render` 91, `dialect/internal/parser` 92, `internal/atomicwrite` 99, `internal/parser` 99, `internal/parser/wire` 97, `internal/writer` 95, `internal/codec` 89, `internal/textin` 82, `internal/reader` 88, `internal/parser/ach` 93 and `dialect/internal/runtime` 89 (`prep` stays at 92); the environment variable `GREMLINS_UNLEASH_THRESHOLD_EFFICACY` reaches gremlins as a string, which it reads as no threshold. Both run with `GOFLAGS=-count=1`: gremlins times each mutant against a first run of the tests, and a run answered from the test cache takes milliseconds, so every mutant would time out.
+Two gates hold these numbers. A pull request fails when the lines it changes score below 90%; one whose lines hold no mutant, such as a change to tests or comments, passes. The weekly run fails when the module scores below 86%, one point under the score above, so a timeout more on the hosted runner does not fail a module whose tests did not change.
 
 ## 32-bit platforms
 

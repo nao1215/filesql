@@ -44,6 +44,7 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
+        - 'nao1215/setup-gomagi@9477e2d6387b7f41b36c6ec184284d5c1b5a9676'
     '.github/workflows/property.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e'
@@ -174,6 +175,11 @@ dependencies:
         uses:
             - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
             - 'k1low/gh-setup@5fb38d34ea857e5a942b6fe10f1723e55055f6c0'
+    'nao1215/setup-gomagi@9477e2d6387b7f41b36c6ec184284d5c1b5a9676':
+        ref: 'v0.1.0'
+        commit: 'sha1-9477e2d6387b7f41b36c6ec184284d5c1b5a9676'
+        owner_id: 22737008
+        repo_id: 1477852216
     'ossf/scorecard-action@fa7117db83c52d787ae5a89f350999701505d78e':
         ref: 'v2.5.0'
         commit: 'sha1-fa7117db83c52d787ae5a89f350999701505d78e'
