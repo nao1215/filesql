@@ -1,13 +1,10 @@
 name: Mutation
 # Mutation testing rewrites one expression at a time and checks that a test
-# fails. It reruns a package's tests once per mutant, so it is too slow for
-# every pull request: the full run is weekly, and pull requests mutate only the
-# lines they change (gremlins --diff, run from the module root so the paths
-# that git diff prints match the files gremlins mutates).
-#
-# The module has about 7,700 mutants, most of them in the dialect runtime and
-# the root package, so the weekly run is split by package into jobs that each
-# finish inside the timeout. The scores measured when this was added are in
+# fails. gomagi builds one test binary per package that holds every mutant and
+# runs only the tests that reach each one. The full run of the module took 12
+# minutes locally (32 CPUs, --workers 4) on 2026-12-01, too slow for every
+# pull request on a hosted runner, so pull requests mutate only the lines they
+# change and the whole module is mutated weekly. The scores are in
 # doc/testing.md.
 on:
   schedule:
@@ -26,24 +23,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  GREMLINS_VERSION: v0.6.0
-  # A mutant that allocates without bound (e.g. an endless write loop) takes the
-  # hosted runner down with "runner has received a shutdown signal" and no log.
-  # A 4 GiB cap per process makes it die as a killed mutant instead.
-  MUTANT_MEMORY_KIB: '4194304'
-  # gremlins times each mutant against a first, unmutated run of the tests.
-  # setup-go restores the build cache, test results included, and a cached run
-  # takes milliseconds: every mutant then "times out", none is killed or lives,
-  # and the efficacy means nothing. Never reuse a result.
-  GOFLAGS: '-count=1'
-
 jobs:
-  diff:
-    name: Mutate the changed lines
-    if: github.event_name == 'pull_request'
+  mutation:
+    name: Mutation testing
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,112 +36,23 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - name: Install gremlins
-        run: go install "github.com/go-gremlins/gremlins/cmd/gremlins@${GREMLINS_VERSION}"
+      - uses: nao1215/setup-gomagi@9477e2d6387b7f41b36c6ec184284d5c1b5a9676 # v0.1.0
+      # A pull request fails below 90% on the lines it changes; a change with
+      # no mutant on its lines, such as one to tests or comments, passes.
       - name: Mutate the lines this pull request changes
+        if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        # Run from the module root: gremlins compares git diff paths as given.
-        # Zero context lines give each edit its own hunk; with git's default
-        # three, two edits a few lines apart merge into one hunk whose range
-        # gremlins reads short, and the later edit is never mutated.
-        run: |
-          git config diff.context 0
-          git config diff.interHunkContext 0
-          ulimit -v "$MUTANT_MEMORY_KIB"
-          # gremlins v0.6.0 keeps the mutants outside the diff in its results as
-          # SKIPPED, so a pull request that changes only tests or comments reads
-          # 0% efficacy and the threshold in .gremlins.yaml fails it. Nothing was
-          # assessed there, so a report holding only SKIPPED mutants passes; one
-          # with any other status, a timeout included, keeps its failure.
-          status=0
-          gremlins unleash --diff "$BASE_SHA" --workers 2 --timeout-coefficient 10 --output mutation.json . || status=$?
-          if [ "$status" -ne 0 ] && [ -f mutation.json ] && [ "$(jq '[.files[]?.mutations[]? | select(.status != "SKIPPED")] | length' mutation.json)" = 0 ]; then
-            echo "::notice::No mutant on the changed lines was run; there is nothing to assess."
-            exit 0
-          fi
-          exit "$status"
+        run: gomagi run --workers 4 --diff "$BASE_SHA" --min-score 90 --output mutation.html ./...
+      # The weekly run fails below 86%, one point under the 87.78% the module
+      # scored on 2026-12-01, so a timeout more on the hosted runner does not
+      # fail a module whose tests did not change.
+      - name: Mutate every package
+        if: github.event_name != 'pull_request'
+        run: gomagi run --workers 4 --min-score 86 --output mutation.html ./...
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mutation-report-diff
-          path: mutation.json
-          if-no-files-found: ignore
-
-  full:
-    name: Mutate ${{ matrix.package }}
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 240
-    strategy:
-      fail-fast: false
-      # Each package fails at or below its floor, so a weekly run catches a
-      # package whose tests stopped checking what they used to. A floor is
-      # the efficacy the package's tests reached, truncated to a whole
-      # percent; the floors raised since 2026-11-29 are one point below that,
-      # so a timeout more or a mutant less on the runner does not fail a
-      # package whose tests did not change. gremlins fails a score equal to
-      # the floor: a package that scored exactly 77.00% failed a floor of 77.
-      # doc/testing.md has the score and the date behind each floor. The pull
-      # request gate in .gremlins.yaml is stricter, at 90%, because it only
-      # mutates the lines the pull request changes.
-      matrix:
-        include:
-          - {package: ., floor: 89}
-          - {package: ./dialect, floor: 99}
-          - {package: ./dialect/internal/runtime, floor: 89}
-          - {package: ./dialect/internal/parser, floor: 92}
-          - {package: ./dialect/internal/lower, floor: 94}
-          - {package: ./dialect/internal/token, floor: 70}
-          - {package: ./dialect/internal/render, floor: 91}
-          - {package: ./internal/reader, floor: 88}
-          - {package: ./internal/parser, floor: 99}
-          - {package: ./internal/parser/ach, floor: 93}
-          - {package: ./internal/parser/wire, floor: 97}
-          - {package: ./internal/infer, floor: 98}
-          - {package: ./internal/codec, floor: 89}
-          - {package: ./internal/textin, floor: 82}
-          - {package: ./internal/writer, floor: 95}
-          - {package: ./internal/atomicwrite, floor: 99}
-          - {package: ./prep, floor: 92}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        with:
-          go-version-file: go.mod
-      - name: Install gremlins
-        run: go install "github.com/go-gremlins/gremlins/cmd/gremlins@${GREMLINS_VERSION}"
-      - name: Mutate the package
-        env:
-          PACKAGE: ${{ matrix.package }}
-          FLOOR: ${{ matrix.floor }}
-        # gremlins mutates everything under the path it is given and matches
-        # --exclude-files against paths relative to it, so excluding any path
-        # with a slash keeps each job to its own directory; the packages below
-        # it have jobs of their own.
-        #
-        # The package's floor goes in a config file of its own, which --config
-        # reads in place of .gremlins.yaml. It cannot go in the environment:
-        # gremlins v0.6.0 reads GREMLINS_UNLEASH_THRESHOLD_EFFICACY as a
-        # string, takes it for no threshold, and passes at any efficacy.
-        run: |
-          printf 'unleash:\n  threshold:\n    efficacy: %s\n' "$FLOOR" > "$RUNNER_TEMP/gremlins.yaml"
-          ulimit -v "$MUTANT_MEMORY_KIB"
-          gremlins unleash --config "$RUNNER_TEMP/gremlins.yaml" --workers 4 --timeout-coefficient 10 --exclude-files '/' --output mutation.json "$PACKAGE"
-      # Runs after a failed mutation too: the upload below always runs, and
-      # it refuses an empty artifact name, so a skipped step hid the report
-      # of the very run that needed reading.
-      - name: Name the report after the package
-        id: report
-        if: always()
-        env:
-          PACKAGE: ${{ matrix.package }}
-        run: echo "name=mutation-report-$(echo "$PACKAGE" | tr -c 'A-Za-z0-9\n' '-')" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: ${{ steps.report.outputs.name }}
-          path: mutation.json
+          name: mutation-report
+          path: mutation.html
           if-no-files-found: ignore
