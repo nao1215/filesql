@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.60.6] - 2026-12-02
+
 ### Fixed
 
 - A JSONL reader that fails in the middle of a line is reported as the failure it is. `Open` judged the bytes read before the failure as a line, so a pipe closed with an error, a network body that was reset or a gzip stream cut short returned `ErrInvalidData` ("invalid JSON on line N") and `errors.Is(err, cause)` was false; the error now wraps the reader's own error under `ErrParsing`, as CSV, TSV, LTSV and JSON already did. A last line without a trailing newline still loads. ([#1235](https://github.com/nao1215/filesql/issues/1235))
@@ -16,7 +18,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Tests pin what `AddReader` callers rely on: a reader that fails part way through returns its own error from `Open` for every text format, plain, gzip-compressed and cut at every byte of the input; an `io.Pipe` filled by another goroutine in small writes loads every row across chunks; configuring a builder never fails, and each mistake (no input, a nil reader, a reader without a table name, an unknown `FileType`, a repeated table name, a missing path) surfaces from `Open` as the matching sentinel error; an empty TSV field in a text column loads as `''`, not NULL.
 - New godoc examples show a join on column names that hold spaces, a headerless file given its header with `io.MultiReader`, and comment lines dropped through an `io.Pipe` before the data reaches `AddReader`.
-
 - Mutation testing runs gomagi instead of gremlins. A pull request still mutates the lines it changes and fails below 90%; the weekly run mutates the whole module in one job and fails below 86%, in place of one job and floor per package.
 
 ## [0.60.5] - 2026-11-27
@@ -2540,6 +2541,7 @@ For users upgrading from v0.3.x:
 - Multi-language documentation (7 languages)
 - Standard database/sql interface implementation
 
+[0.60.6]: https://github.com/nao1215/filesql/compare/v0.60.5...v0.60.6
 [0.60.5]: https://github.com/nao1215/filesql/compare/v0.60.4...v0.60.5
 [0.60.4]: https://github.com/nao1215/filesql/compare/v0.60.3...v0.60.4
 [0.60.3]: https://github.com/nao1215/filesql/compare/v0.60.2...v0.60.3
