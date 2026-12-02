@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/csv"
 	"fmt"
 	"io"
 	"os"
@@ -172,6 +173,40 @@ func BenchmarkOpenReader(b *testing.B) {
 			b.Fatalf("Build failed: %v", err)
 		}
 		db, err := validated.Open(context.Background())
+		if err != nil {
+			b.Fatalf("Open failed: %v", err)
+		}
+		if err := db.Close(); err != nil {
+			b.Fatalf("db.Close failed: %v", err)
+		}
+	}
+}
+
+// BenchmarkOpenTSVReader loads the same 100,000 customers as BenchmarkOpenReader,
+// rewritten as TSV, from an io.Reader. TSV has a line reader of its own rather
+// than encoding/csv, so it is measured on its own.
+func BenchmarkOpenTSVReader(b *testing.B) {
+	csvPath := filepath.Join("testdata", "benchmark", "customers100000.csv")
+	f, err := os.Open(csvPath) //nolint:gosec // Benchmark fixture in the repository.
+	if err != nil {
+		b.Fatalf("open fixture failed: %v", err)
+	}
+	records, err := csv.NewReader(f).ReadAll()
+	_ = f.Close()
+	if err != nil {
+		b.Fatalf("read fixture failed: %v", err)
+	}
+	var body bytes.Buffer
+	for _, record := range records {
+		body.WriteString(strings.Join(record, "\t"))
+		body.WriteByte('\n')
+	}
+
+	b.ResetTimer()
+	for b.Loop() {
+		db, err := NewBuilder().
+			AddReader(bytes.NewReader(body.Bytes()), "customers", FileTypeTSV).
+			Open(context.Background())
 		if err != nil {
 			b.Fatalf("Open failed: %v", err)
 		}
