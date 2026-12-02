@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -344,4 +345,76 @@ func TestNormalizeLineEndingsReplaysTheErrorItsPeekTook(t *testing.T) {
 	got, err := io.ReadAll(NormalizeLineEndings(&oneShotErrorReader{data: "a,b\n", err: cause}, FormatCSV))
 	require.ErrorIs(t, err, cause)
 	assert.Equal(t, "a,b\n", string(got))
+}
+
+// TestTSVReturnsTheSourceErrorWhenALineIsCutShort checks that a source which
+// fails part way through a line is reported as the failure it is, before any
+// of the partial line is handed out. The scanner gave the bytes after the last
+// newline back as a final record, and the caller, which checks each record's
+// width as it arrives, refused that short record as a column count mismatch
+// before it ever asked for the next one and saw the source's error. A last line
+// without a newline that ends with io.EOF is a whole line and still loads.
+func TestTSVReturnsTheSourceErrorWhenALineIsCutShort(t *testing.T) {
+	t.Parallel()
+
+	// readUntilError returns the records Read hands out before its first
+	// error, and that error.
+	readUntilError := func(src io.Reader) ([][]string, error) {
+		reader := NewTSVReader(src)
+		var records [][]string
+		for {
+			record, err := reader.Read()
+			if err != nil {
+				return records, err
+			}
+			records = append(records, record)
+		}
+	}
+
+	cause := errors.New("connection reset by peer")
+	tests := []struct {
+		name string
+		src  io.Reader
+		want [][]string
+	}{
+		{
+			name: "a failure mid-line",
+			src:  io.MultiReader(strings.NewReader("id\tname\n1"), iotest.ErrReader(cause)),
+			want: [][]string{{"id", "name"}},
+		},
+		{
+			name: "a failure right after a newline",
+			src:  io.MultiReader(strings.NewReader("id\tname\n1\ta\n"), iotest.ErrReader(cause)),
+			want: [][]string{{"id", "name"}, {"1", "a"}},
+		},
+		{
+			// In a one-column file a blank line is a record, the column's empty
+			// value, and it is a complete line even though the cut follows it.
+			name: "a blank line just before the cut in a one-column file",
+			src:  iotest.DataErrReader(io.MultiReader(strings.NewReader("a\n1\n\n2"), iotest.ErrReader(cause))),
+			want: [][]string{{"a"}, {"1"}, {""}},
+		},
+		{
+			name: "complete lines and a partial one delivered with the error",
+			src:  iotest.DataErrReader(io.MultiReader(strings.NewReader("id\tname\n1\ta\n2"), iotest.ErrReader(cause))),
+			want: [][]string{{"id", "name"}, {"1", "a"}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			records, err := readUntilError(tt.src)
+			require.ErrorIs(t, err, cause)
+			assert.Equal(t, tt.want, records, "no part of the cut line may be handed out as a record")
+		})
+	}
+
+	t.Run("a last line without a newline still loads", func(t *testing.T) {
+		t.Parallel()
+
+		records, err := readUntilError(strings.NewReader("id\tname\n1\ta"))
+		require.ErrorIs(t, err, io.EOF)
+		assert.Equal(t, [][]string{{"id", "name"}, {"1", "a"}}, records)
+	})
 }

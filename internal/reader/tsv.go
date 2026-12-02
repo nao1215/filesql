@@ -2,6 +2,7 @@ package reader
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"io"
 	"strings"
@@ -52,10 +53,42 @@ func (t *TSVReader) recordLimit() int {
 func (t *TSVReader) records() *bufio.Scanner {
 	if t.scanner == nil {
 		limit := t.recordLimit()
-		t.scanner = bufio.NewScanner(t.source)
+		source := &failureRecorder{source: t.source}
+		t.scanner = bufio.NewScanner(source)
 		t.scanner.Buffer(make([]byte, 0, min(bufio.MaxScanTokenSize, limit)), limit)
+		t.scanner.Split(source.scanLines)
 	}
 	return t.scanner
+}
+
+// failureRecorder remembers the error its source failed with, so the split
+// function can tell a last line cut short by that failure from a last line
+// that simply has no newline.
+type failureRecorder struct {
+	source io.Reader
+	err    error
+}
+
+// Read implements io.Reader.
+func (f *failureRecorder) Read(p []byte) (int, error) {
+	n, err := f.source.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) {
+		f.err = err
+	}
+	return n, err
+}
+
+// scanLines is bufio.ScanLines, except that the bytes after the last newline
+// are not a line when the source failed rather than ended. A scanner calls the
+// split function with atEOF set on either, and ScanLines would hand the partial
+// line back as a record, which then fails the column check and hides the
+// source's error. Returning the error stops the scan and makes it what
+// Scanner.Err reports; the complete lines before it are still handed out first.
+func (f *failureRecorder) scanLines(data []byte, atEOF bool) (int, []byte, error) {
+	if atEOF && f.err != nil && !bytes.Contains(data, []byte{'\n'}) {
+		return 0, nil, f.err
+	}
+	return bufio.ScanLines(data, atEOF)
 }
 
 // Read returns the next record, or io.EOF when there are none left.

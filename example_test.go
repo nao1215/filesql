@@ -2,11 +2,13 @@
 package filesql_test
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
 	"embed"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -2289,4 +2291,122 @@ func ExampleDBBuilder_AddReader_multiple() {
 	// Customer spending:
 	// - Alice: $570
 	// - Bob: $180
+}
+
+// ExampleDBBuilder_AddReader_quotedColumnNames joins two tables whose headers
+// hold spaces. A header is used as the column name exactly as written, so a
+// name with a space is quoted with double quotes in the query.
+func ExampleDBBuilder_AddReader_quotedColumnNames() {
+	products := "Product Name,Alias\nlamp,light\ndesk,table\nchair,seat\n"
+	stock := "Name,Location\nlamp,Shelf 1\ntable,Shelf 2\nlamp,Shelf 3\n"
+
+	db, err := filesql.NewBuilder().
+		AddReader(strings.NewReader(products), "product", filesql.FileTypeCSV).
+		AddReader(strings.NewReader(stock), "stock", filesql.FileTypeCSV).
+		Open(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+
+	rows, err := db.QueryContext(context.Background(), `
+		SELECT DISTINCT p."Product Name", s.Location
+		FROM product p
+		JOIN stock s ON s.Name = p."Product Name" OR s.Name = p.Alias
+		ORDER BY p."Product Name", s.Location`)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var name, location string
+		if err := rows.Scan(&name, &location); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Printf("%s: %s\n", name, location)
+	}
+	if err := rows.Err(); err != nil {
+		log.Fatal(err)
+	}
+	// Output:
+	// desk: Shelf 2
+	// lamp: Shelf 1
+	// lamp: Shelf 3
+}
+
+// ExampleDBBuilder_AddReader_headerless loads a file that has no header row.
+// The first row of CSV and TSV input is always read as the header, so the
+// column names are put in front of the data with io.MultiReader.
+func ExampleDBBuilder_AddReader_headerless() {
+	data := "1\tAlice\n2\tBob\n" // a TSV file without a header row
+
+	src := io.MultiReader(strings.NewReader("id\tname\n"), strings.NewReader(data))
+
+	db, err := filesql.NewBuilder().
+		AddReader(src, "people", filesql.FileTypeTSV).
+		Open(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+
+	var name string
+	if err := db.QueryRowContext(context.Background(),
+		"SELECT name FROM people WHERE id = 2").Scan(&name); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(name)
+	// Output:
+	// Bob
+}
+
+// ExampleDBBuilder_AddReader_skipCommentLines loads a file that starts with
+// comment lines. filesql reads every line as data, so the comments are dropped
+// on the way in: a goroutine copies the lines that are not comments into an
+// io.Pipe, and the read end of the pipe is what AddReader gets. The same shape
+// works for a gzip-compressed file by reading through gzip.NewReader first.
+//
+// If the source fails, CloseWithError passes its error through the pipe, and
+// Open returns an error that errors.Is matches against it.
+func ExampleDBBuilder_AddReader_skipCommentLines() {
+	file := strings.NewReader(`!format-version: 2.2
+!generated-by: example
+id	gene	evidence
+1	abc1	IDA
+2	abc2	IEA
+3	abc3	IDA
+`)
+
+	pr, pw := io.Pipe()
+	go func() {
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if strings.HasPrefix(line, "!") {
+				continue
+			}
+			if _, err := io.WriteString(pw, line+"\n"); err != nil {
+				return // the reading side stopped early
+			}
+		}
+		pw.CloseWithError(scanner.Err()) // a nil error closes the pipe normally
+	}()
+
+	db, err := filesql.NewBuilder().
+		AddReader(pr, "annotations", filesql.FileTypeTSV).
+		Open(context.Background())
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+
+	var count int
+	if err := db.QueryRowContext(context.Background(),
+		"SELECT COUNT(DISTINCT gene) FROM annotations WHERE evidence = 'IDA'").Scan(&count); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(count)
+	// Output:
+	// 2
 }

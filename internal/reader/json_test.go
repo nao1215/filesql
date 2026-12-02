@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -302,4 +303,47 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.src.Read(p)
 	c.read += n
 	return n, err
+}
+
+// TestJSONLReturnsTheSourceErrorWhenALineIsCutShort checks that a source which
+// fails part way through a line is reported as the failure it is. The bytes
+// read before the failure are not a line, so judging them as JSON turned a
+// broken stream into "invalid JSON" and hid the source's own error from
+// errors.Is. A last line without a newline, which arrives together with
+// io.EOF, is a whole line and still loads.
+func TestJSONLReturnsTheSourceErrorWhenALineIsCutShort(t *testing.T) {
+	t.Parallel()
+
+	opts := Options{ChunkSize: 8}
+	ignore := func(*Chunk) error { return nil }
+
+	t.Run("a failure mid-line returns the source error", func(t *testing.T) {
+		t.Parallel()
+
+		cause := errors.New("connection reset by peer")
+		src := io.MultiReader(strings.NewReader("{\"id\":1}\n{\"id\":2,\"na"), iotest.ErrReader(cause))
+		_, err := Read(src, FormatJSONL, opts, ignore)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, cause)
+		assert.ErrorIs(t, err, ErrParsing)
+		assert.NotErrorIs(t, err, ErrInvalidData)
+	})
+
+	t.Run("a failure on a line boundary returns the source error", func(t *testing.T) {
+		t.Parallel()
+
+		cause := errors.New("connection reset by peer")
+		src := io.MultiReader(strings.NewReader("{\"id\":1}\n"), iotest.ErrReader(cause))
+		_, err := Read(src, FormatJSONL, opts, ignore)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, cause)
+	})
+
+	t.Run("a last line without a newline still loads", func(t *testing.T) {
+		t.Parallel()
+
+		result, err := Read(strings.NewReader("{\"id\":1}\n{\"id\":2}"), FormatJSONL, opts, ignore)
+		require.NoError(t, err)
+		assert.Equal(t, 2, result.Total)
+	})
 }

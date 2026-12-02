@@ -2,6 +2,7 @@ package filesql
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"embed"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/iotest"
 	"time"
 
 	"github.com/nao1215/filesql/dialect"
@@ -2458,6 +2460,275 @@ func TestAQuotedNameThatMatchesNoColumnIsRefused(t *testing.T) {
 					t.Errorf("%s answered %v; a name no column carries is not a string", query, v)
 				}
 			}
+		})
+	}
+}
+
+// streamBodies holds, for each format a reader can carry, a few complete
+// records followed by the start of the next one, so a stream that breaks after
+// them breaks in the middle of the data rather than before it starts.
+var streamBodies = map[FileType]string{
+	FileTypeCSV:   "id,name\n1,alice\n2,bob\n3,",
+	FileTypeTSV:   "id\tname\n1\talice\n2\tbob\n3\t",
+	FileTypeLTSV:  "id:1\tname:alice\nid:2\tname:bob\nid:3\t",
+	FileTypeJSON:  `[{"id":1,"name":"alice"},{"id":2,"name":"bob"},`,
+	FileTypeJSONL: "{\"id\":1,\"name\":\"alice\"}\n{\"id\":2,\"name\":\"bob\"}\n",
+}
+
+// gzipped returns body compressed with gzip.
+func gzipped(t *testing.T, body string) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, err := zw.Write([]byte(body))
+	require.NoError(t, err)
+	require.NoError(t, zw.Close())
+	return buf.Bytes()
+}
+
+// TestOpenReturnsTheErrorOfAReaderThatFailsMidStream checks that when the
+// reader handed to AddReader fails part way through, Open returns no database
+// and an error that errors.Is matches against the reader's own error. A caller
+// feeding filesql from a pipe, a network body or a decompressor needs to tell
+// "the source broke" from "the data was malformed", and wrapping the error
+// with %v instead of %w would lose that.
+func TestOpenReturnsTheErrorOfAReaderThatFailsMidStream(t *testing.T) {
+	t.Parallel()
+
+	sources := map[string]func(data []byte, cause error) io.Reader{
+		"io.Pipe closed with an error": func(data []byte, cause error) io.Reader {
+			pr, pw := io.Pipe()
+			go func() {
+				if _, err := pw.Write(data); err != nil {
+					return
+				}
+				pw.CloseWithError(cause)
+			}()
+			return pr
+		},
+		"io.MultiReader ending in iotest.ErrReader": func(data []byte, cause error) io.Reader {
+			return io.MultiReader(bytes.NewReader(data), iotest.ErrReader(cause))
+		},
+	}
+
+	for fileType, body := range streamBodies {
+		for sourceName, source := range sources {
+			for _, compressed := range []bool{false, true} {
+				name := fmt.Sprintf("%s/%s/gzip=%t", fileType, sourceName, compressed)
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+
+					cause := errors.New("connection reset by peer")
+					data := []byte(body)
+					var opts []ReaderOption
+					if compressed {
+						// Cut the compressed stream short as well, so the
+						// decompressor is reading when the source fails.
+						full := gzipped(t, body)
+						data = full[:len(full)/2]
+						opts = append(opts, WithCompression(CompressionGZ))
+					}
+
+					db, err := NewBuilder().
+						AddReader(source(data, cause), "broken", fileType, opts...).
+						Open(context.Background())
+					if db != nil {
+						_ = db.Close()
+					}
+					require.Error(t, err)
+					assert.Nil(t, db, "Open must not return a database when a source failed")
+					assert.ErrorIs(t, err, cause, "the reader's own error must stay reachable through errors.Is")
+				})
+			}
+		}
+	}
+}
+
+// TestOpenReturnsTheReadersErrorWhereverTheStreamBreaks cuts a complete body
+// of each format at every byte and ends it there with an error. Wherever the
+// cut lands, inside a field, between fields or on a line break, Open has to
+// return the reader's error rather than judge the bytes before the cut as a
+// short row or as malformed data. The test above cuts a gzip stream in half,
+// which puts the cut wherever the running Go release's encoder happens to; this
+// one does not depend on that.
+func TestOpenReturnsTheReadersErrorWhereverTheStreamBreaks(t *testing.T) {
+	t.Parallel()
+
+	bodies := map[FileType]string{
+		FileTypeCSV:   "id,name\n1,alice\n2,bob\n",
+		FileTypeTSV:   "id\tname\n1\talice\n2\tbob\n",
+		FileTypeLTSV:  "id:1\tname:alice\nid:2\tname:bob\n",
+		FileTypeJSON:  `[{"id":1,"name":"alice"},{"id":2,"name":"bob"}]`,
+		FileTypeJSONL: "{\"id\":1,\"name\":\"alice\"}\n{\"id\":2,\"name\":\"bob\"}\n",
+	}
+
+	for fileType, body := range bodies {
+		t.Run(fileType.String(), func(t *testing.T) {
+			t.Parallel()
+
+			cause := errors.New("connection reset by peer")
+			for cut := 1; cut < len(body); cut++ {
+				src := io.MultiReader(strings.NewReader(body[:cut]), iotest.ErrReader(cause))
+				db, err := NewBuilder().AddReader(src, "broken", fileType).Open(context.Background())
+				if db != nil {
+					_ = db.Close()
+				}
+				if !errors.Is(err, cause) {
+					t.Errorf("cut after %q: Open() error = %v, want it to wrap %v", body[:cut], err, cause)
+				}
+			}
+		})
+	}
+}
+
+// TestOpenReadsAReaderWrittenByAnotherGoroutine loads from an io.Pipe that a
+// second goroutine fills in small writes. The pipe cannot seek and hands out
+// only what has been written so far, so this is the shape of a caller that
+// transforms or decompresses a stream on the fly. Every row has to arrive, in
+// chunks smaller than the data so the loader asks for more than one batch.
+func TestOpenReadsAReaderWrittenByAnotherGoroutine(t *testing.T) {
+	t.Parallel()
+
+	const rows = 2500
+
+	var body strings.Builder
+	body.WriteString("id\tname\n")
+	for i := 1; i <= rows; i++ {
+		fmt.Fprintf(&body, "%d\tname-%d\n", i, i)
+	}
+
+	for _, compressed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("gzip=%t", compressed), func(t *testing.T) {
+			t.Parallel()
+
+			data := []byte(body.String())
+			var opts []ReaderOption
+			if compressed {
+				data = gzipped(t, body.String())
+				opts = append(opts, WithCompression(CompressionGZ))
+			}
+
+			pr, pw := io.Pipe()
+			go func() {
+				const step = 97 // uneven, so writes split lines and records
+				for start := 0; start < len(data); start += step {
+					end := min(start+step, len(data))
+					if _, err := pw.Write(data[start:end]); err != nil {
+						return
+					}
+				}
+				_ = pw.Close()
+			}()
+
+			db, err := NewBuilder().
+				AddReader(pr, "streamed", FileTypeTSV, opts...).
+				SetDefaultChunkSize(300).
+				Open(context.Background())
+			require.NoError(t, err)
+			defer db.Close()
+
+			var count, sum int
+			require.NoError(t, db.QueryRowContext(context.Background(),
+				`SELECT COUNT(*), SUM(id) FROM streamed`).Scan(&count, &sum))
+			assert.Equal(t, rows, count)
+			assert.Equal(t, rows*(rows+1)/2, sum)
+		})
+	}
+}
+
+// newMisconfiguredBuilder returns a builder holding the given mistake. It is a
+// separate function so the tests below construct the builder in one place and
+// open it in another, the way a caller that keeps a *DBBuilder in a struct
+// does.
+func newMisconfiguredBuilder(configure func(*DBBuilder) *DBBuilder) *DBBuilder {
+	return configure(NewBuilder())
+}
+
+// TestBuildingNeverFailsAndOpenReportsTheMistake pins the builder's contract:
+// no method that configures a builder returns an error or a nil builder, and a
+// mistake made while configuring it is reported by Open, as an error that
+// errors.Is matches against one of the package's sentinels. Callers rely on
+// this to construct a builder without checking anything and handle every
+// failure at the one call that can fail.
+func TestBuildingNeverFailsAndOpenReportsTheMistake(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		configure func(*DBBuilder) *DBBuilder
+		want      error
+	}{
+		{
+			name:      "nothing to load",
+			configure: func(b *DBBuilder) *DBBuilder { return b },
+			want:      ErrNoFiles,
+		},
+		{
+			name: "nil reader",
+			configure: func(b *DBBuilder) *DBBuilder {
+				return b.AddReader(nil, "t", FileTypeCSV)
+			},
+			want: ErrNilInput,
+		},
+		{
+			name: "reader without a table name",
+			configure: func(b *DBBuilder) *DBBuilder {
+				return b.AddReader(strings.NewReader("a\n1\n"), "", FileTypeCSV)
+			},
+			want: ErrInvalidData,
+		},
+		{
+			name: "reader of a file type that does not exist",
+			configure: func(b *DBBuilder) *DBBuilder {
+				return b.AddReader(strings.NewReader("a\n1\n"), "t", FileType(999))
+			},
+			want: ErrUnsupportedFormat,
+		},
+		{
+			name: "two readers with one table name",
+			configure: func(b *DBBuilder) *DBBuilder {
+				return b.
+					AddReader(strings.NewReader("a\n1\n"), "t", FileTypeCSV).
+					AddReader(strings.NewReader("a\n2\n"), "t", FileTypeCSV)
+			},
+			want: ErrDuplicateTable,
+		},
+		{
+			name: "path that does not exist",
+			configure: func(b *DBBuilder) *DBBuilder {
+				return b.AddPath(filepath.Join(t.TempDir(), "missing.csv"))
+			},
+			want: ErrFileNotFound,
+		},
+		{
+			name: "a missing path among good readers, with every option set",
+			configure: func(b *DBBuilder) *DBBuilder {
+				return b.
+					AddReader(strings.NewReader("a\n1\n"), "good", FileTypeCSV).
+					SetDefaultChunkSize(-1).
+					WithMalformedRowPolicy(MalformedRowSkip).
+					WithLogger(slog.New(slog.DiscardHandler)).
+					AddPath(filepath.Join(t.TempDir(), "missing.tsv"))
+			},
+			want: ErrFileNotFound,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			builder := newMisconfiguredBuilder(tt.configure)
+			require.NotNil(t, builder, "configuring a builder must not return nil")
+
+			db, err := builder.Open(context.Background())
+			if db != nil {
+				_ = db.Close()
+			}
+			require.Error(t, err)
+			assert.Nil(t, db)
+			assert.ErrorIs(t, err, tt.want)
 		})
 	}
 }
