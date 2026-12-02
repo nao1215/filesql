@@ -83,9 +83,9 @@ func (f *failureRecorder) Read(p []byte) (int, error) {
 // split function with atEOF set on either, and ScanLines would hand the partial
 // line back as a record, which then fails the column check and hides the
 // source's error. Returning the error stops the scan and makes it what
-// Scanner.Err reports.
+// Scanner.Err reports; the complete lines before it are still handed out first.
 func (f *failureRecorder) scanLines(data []byte, atEOF bool) (int, []byte, error) {
-	if atEOF && f.err != nil && len(data) > 0 && bytes.IndexByte(data, '\n') < 0 {
+	if atEOF && f.err != nil && !bytes.Contains(data, []byte{'\n'}) {
 		return 0, nil, f.err
 	}
 	return bufio.ScanLines(data, atEOF)

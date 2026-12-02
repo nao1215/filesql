@@ -388,6 +388,13 @@ func TestTSVReturnsTheSourceErrorWhenALineIsCutShort(t *testing.T) {
 			want: [][]string{{"id", "name"}, {"1", "a"}},
 		},
 		{
+			// In a one-column file a blank line is a record, the column's empty
+			// value, and it is a complete line even though the cut follows it.
+			name: "a blank line just before the cut in a one-column file",
+			src:  iotest.DataErrReader(io.MultiReader(strings.NewReader("a\n1\n\n2"), iotest.ErrReader(cause))),
+			want: [][]string{{"a"}, {"1"}, {""}},
+		},
+		{
 			name: "complete lines and a partial one delivered with the error",
 			src:  iotest.DataErrReader(io.MultiReader(strings.NewReader("id\tname\n1\ta\n2"), iotest.ErrReader(cause))),
 			want: [][]string{{"id", "name"}, {"1", "a"}},
