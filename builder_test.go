@@ -2545,6 +2545,43 @@ func TestOpenReturnsTheErrorOfAReaderThatFailsMidStream(t *testing.T) {
 	}
 }
 
+// TestOpenReturnsTheReadersErrorWhereverTheStreamBreaks cuts a complete body
+// of each format at every byte and ends it there with an error. Wherever the
+// cut lands, inside a field, between fields or on a line break, Open has to
+// return the reader's error rather than judge the bytes before the cut as a
+// short row or as malformed data. The test above cuts a gzip stream in half,
+// which puts the cut wherever the running Go release's encoder happens to; this
+// one does not depend on that.
+func TestOpenReturnsTheReadersErrorWhereverTheStreamBreaks(t *testing.T) {
+	t.Parallel()
+
+	bodies := map[FileType]string{
+		FileTypeCSV:   "id,name\n1,alice\n2,bob\n",
+		FileTypeTSV:   "id\tname\n1\talice\n2\tbob\n",
+		FileTypeLTSV:  "id:1\tname:alice\nid:2\tname:bob\n",
+		FileTypeJSON:  `[{"id":1,"name":"alice"},{"id":2,"name":"bob"}]`,
+		FileTypeJSONL: "{\"id\":1,\"name\":\"alice\"}\n{\"id\":2,\"name\":\"bob\"}\n",
+	}
+
+	for fileType, body := range bodies {
+		t.Run(fileType.String(), func(t *testing.T) {
+			t.Parallel()
+
+			cause := errors.New("connection reset by peer")
+			for cut := 1; cut < len(body); cut++ {
+				src := io.MultiReader(strings.NewReader(body[:cut]), iotest.ErrReader(cause))
+				db, err := NewBuilder().AddReader(src, "broken", fileType).Open(context.Background())
+				if db != nil {
+					_ = db.Close()
+				}
+				if !errors.Is(err, cause) {
+					t.Errorf("cut after %q: Open() error = %v, want it to wrap %v", body[:cut], err, cause)
+				}
+			}
+		})
+	}
+}
+
 // TestOpenReadsAReaderWrittenByAnotherGoroutine loads from an io.Pipe that a
 // second goroutine fills in small writes. The pipe cannot seek and hands out
 // only what has been written so far, so this is the shape of a caller that
