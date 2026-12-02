@@ -2201,3 +2201,42 @@ func TestDatetimeColumnIsStoredAsTheFileWroteIt(t *testing.T) {
 		})
 	}
 }
+
+// TestAnEmptyTSVFieldInATextColumnIsTheEmptyString pins what an empty field in
+// a TSV text column becomes: the empty string, not NULL. A query that counts
+// distinct values or filters for the empty string depends on it, and so does one that asks
+// IS NULL, which must find nothing here. The empty field is placed first, in
+// the middle and last on a line, because each is cut out of the line by a
+// different tab.
+func TestAnEmptyTSVFieldInATextColumnIsTheEmptyString(t *testing.T) {
+	t.Parallel()
+
+	body := "id\tqualifier\tnote\textra\n" +
+		"1\t\tx\ty\n" +
+		"2\tNOT\t\ty\n" +
+		"3\tNOT\tz\t\n" +
+		"4\t\t\t\n"
+
+	db, err := NewBuilder().
+		AddReader(strings.NewReader(body), "annotations", FileTypeTSV).
+		Open(context.Background())
+	require.NoError(t, err)
+	defer db.Close()
+
+	// Each column holds two empty fields; wantDistinct counts the empty string
+	// as one value among the others.
+	for column, wantDistinct := range map[string]int{"qualifier": 2, "note": 3, "extra": 2} {
+		t.Run(column, func(t *testing.T) {
+			var nulls, empties, distinct int
+			var kind string
+			require.NoError(t, db.QueryRowContext(context.Background(),
+				`SELECT SUM("`+column+`" IS NULL), SUM("`+column+`" = ''), COUNT(DISTINCT "`+column+`"),
+				        (SELECT typeof("`+column+`") FROM annotations WHERE id = 4)
+				 FROM annotations`).Scan(&nulls, &empties, &distinct, &kind))
+			assert.Zero(t, nulls, "an empty TSV field must not load as NULL")
+			assert.Equal(t, 2, empties)
+			assert.Equal(t, wantDistinct, distinct, "the empty string counts as one of the distinct values")
+			assert.Equal(t, "text", kind)
+		})
+	}
+}
