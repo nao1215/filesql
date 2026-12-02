@@ -270,8 +270,14 @@ func readJSONL(src io.Reader, opts Options, emit Emit) (Result, error) {
 		if errors.Is(err, ErrRecordTooLong) {
 			return Result{}, err
 		}
-		// Whatever arrived is processed before the error is checked: ReadBytes
-		// returns the last line together with io.EOF.
+		// Any other error cuts the line short: the bytes read before it are not
+		// a line, and judging them as JSON would report the broken source as
+		// invalid data.
+		if err != nil && !errors.Is(err, io.EOF) {
+			return Result{}, parseError(err, "failed to read JSONL")
+		}
+		// Whatever arrived is processed before io.EOF is acted on: ReadSlice
+		// returns the last line together with it.
 		lineNum++
 		line := strings.TrimSpace(string(raw))
 		if line != "" {
@@ -283,10 +289,7 @@ func readJSONL(src io.Reader, opts Options, emit Emit) (Result, error) {
 			}
 		}
 		if err != nil {
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			return Result{}, parseError(err, "failed to read JSONL")
+			break // io.EOF: every other error has returned above
 		}
 	}
 
