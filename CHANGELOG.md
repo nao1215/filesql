@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `golang.org/x/net` is updated to v0.65.0 in the module and the examples, the fixed version for CVE-2026-97047 and CVE-2026-97044 that Trivy reports against `go.mod`.
+
 ## [0.60.6] - 2026-12-02
 
 ### Fixed
