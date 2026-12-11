@@ -85,10 +85,10 @@ go get github.com/nao1215/filesql
 
 Requirements:
 
-- Go 1.26.11 or later
+- Go 1.26.12 or later
 - Linux, macOS, or Windows
 
-Earlier 1.26 releases are not supported because they lack standard library fixes that `govulncheck` finds reachable from filesql: [GO-2026-6088](https://pkg.go.dev/vuln/GO-2026-6088) (`encoding/xml`, read on every XLSX), [GO-2026-5972](https://pkg.go.dev/vuln/GO-2026-5972) (`encoding/asn1`), and GO-2026-6603, GO-2026-6611, GO-2026-6612, GO-2026-6613, GO-2026-6617, and GO-2026-6859 (`net/http`).
+Earlier 1.26 releases are not supported because they lack standard library fixes that `govulncheck` finds reachable from filesql: [GO-2026-6088](https://pkg.go.dev/vuln/GO-2026-6088) (`encoding/xml`, read on every XLSX), [GO-2026-5972](https://pkg.go.dev/vuln/GO-2026-5972) (`encoding/asn1`), and GO-2026-6603, GO-2026-6611, GO-2026-6612, GO-2026-6613, GO-2026-6617, GO-2026-6859, and GO-2026-7052 (`net/http`).
 
 ## Recipes
 

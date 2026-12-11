@@ -1,6 +1,6 @@
 module github.com/nao1215/filesql/examples/sqlx
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/jmoiron/sqlx v1.4.0

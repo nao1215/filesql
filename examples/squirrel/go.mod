@@ -1,6 +1,6 @@
 module github.com/nao1215/filesql/examples/squirrel
 
-go 1.26.11
+go 1.26.12
 
 require (
 	github.com/Masterminds/squirrel v1.5.4
