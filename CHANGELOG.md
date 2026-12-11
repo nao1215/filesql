@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- filesql now requires Go 1.26.12 or later (was 1.26.11). Go 1.26.12 fixes the `net/http` advisory GO-2026-7052, which govulncheck finds reachable from this module; 1.26.11 still carries it. The eight example modules move to the same floor.
 - `golang.org/x/net` is updated to v0.65.0 in the module and the examples, the fixed version for CVE-2026-97047 and CVE-2026-97044 that Trivy reports against `go.mod`.
 
 ## [0.60.6] - 2026-12-02
