@@ -37,5 +37,16 @@ go.work.sum
 # A scratch binary a bug hunt built here once and committed by accident
 /probe
 
+# `go build` run inside an example writes a binary named after its directory.
+# examples/ent is left out: examples/ent/ent is the generated ent package, so
+# go build cannot write a binary there.
+/examples/basic/basic
+/examples/bun/bun
+/examples/gorm/gorm
+/examples/multi-format/multi-format
+/examples/sqlc/sqlc
+/examples/sqlx/sqlx
+/examples/squirrel/squirrel
+
 # Inputs rapid writes when a generated test fails
 testdata/rapid/
