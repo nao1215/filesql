@@ -519,6 +519,9 @@ func readParquet(src io.Reader, opts Options, emit Emit) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if err := parquetLeafAnnotationsFit(file.Metadata().Schema); err != nil {
+		return Result{}, err
+	}
 	if err := parquetPagesFit(at, size, file.Metadata()); err != nil {
 		return Result{}, err
 	}
@@ -652,6 +655,52 @@ type parquetColumn struct {
 	decimal  bool  // DECIMAL(precision, scale) over an int or fixed bytes
 	scale    int32 // the DECIMAL scale
 	uuid     bool  // UUID: sixteen bytes rendered in the canonical hex form
+}
+
+// parquetLeafAnnotationsFit rejects a schema whose leaf carries a logical type
+// its physical type cannot hold, as the Parquet format defines them: STRING,
+// ENUM, JSON and BSON on BYTE_ARRAY, UUID on FIXED[16], DATE on INT32, an
+// INTEGER on the INT32 or INT64 its bit width names, TIMESTAMP on INT64, TIME
+// on INT32 in milliseconds and INT64 otherwise, and MAP and LIST on groups
+// only. Such a schema only comes from damaged or hand-made metadata, and
+// reading it would render the column's bytes as a type they do not hold.
+// FLOAT16 is left out: a mismatched one is kept as its bytes (see
+// float16Leaves).
+func parquetLeafAnnotationsFit(elements []format.SchemaElement) error {
+	for _, element := range elements {
+		if !element.Type.Valid {
+			continue // a group node has no physical type and holds no column
+		}
+		physical := element.Type.V
+		var fits bool
+		switch logical := element.LogicalType.Value.(type) {
+		case nil:
+			fits = true
+		case *format.StringType, *format.EnumType, *format.JsonType, *format.BsonType:
+			fits = physical == format.ByteArray
+		case *format.UUIDType:
+			fits = physical == format.FixedLenByteArray && element.TypeLength.Valid && element.TypeLength.V == 16
+		case *format.DateType:
+			fits = physical == format.Int32
+		case *format.IntType:
+			fits = (logical.BitWidth == 64 && physical == format.Int64) ||
+				(logical.BitWidth != 64 && physical == format.Int32)
+		case *format.TimestampType:
+			fits = physical == format.Int64
+		case *format.TimeType:
+			_, millis := logical.Unit.Value.(*format.MilliSeconds)
+			fits = (millis && physical == format.Int32) || (!millis && physical == format.Int64)
+		case *format.MapType, *format.ListType:
+			fits = false
+		default:
+			fits = true
+		}
+		if !fits {
+			return parseError(nil, "parquet data is damaged: column %q is %s but annotated as %s",
+				element.Name, physical, element.LogicalType.Value)
+		}
+	}
+	return nil
 }
 
 // parquetSchemaLayout reads the file's schema into the header, the column

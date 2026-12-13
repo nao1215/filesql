@@ -7,8 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A Parquet file whose leaf column carries a logical type its physical type cannot hold is refused with `ErrParsing` ("parquet data is damaged"). Examples are DATE on BYTE_ARRAY, STRING on INT32, INT(64) on INT32, and MAP or LIST on a column with values. parquet-go v0.32 panicked on such schemas and filesql turned the panic into the error; v0.33 reads them, so without this check the column's bytes were rendered as a type they do not hold. filesql now checks the schema itself against the types the Parquet format allows. A FLOAT16 column whose fixed length is not 2 is still loaded as its bytes.
+
 ### Changed
 
+- parquet-go is updated to v0.33.0, modernc.org/sqlite to v1.64.0 and moov-io/ach to v1.70.1, along with klauspost/compress, pierrec/lz4 and ulikunitz/xz.
 - filesql now requires Go 1.26.12 or later (was 1.26.11). Go 1.26.12 fixes the `net/http` advisory GO-2026-7052, which govulncheck finds reachable from this module; 1.26.11 still carries it. The eight example modules move to the same floor.
 - `golang.org/x/net` is updated to v0.65.0 in the module and the examples, the fixed version for CVE-2026-97047 and CVE-2026-97044 that Trivy reports against `go.mod`.
 
