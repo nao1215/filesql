@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A Parquet file whose leaf column carries a logical type its physical type cannot hold is refused with `ErrParsing` ("parquet data is damaged"). Examples are DATE on BYTE_ARRAY, STRING on INT32, INT(64) on INT32, DECIMAL on BOOLEAN, and MAP or LIST on a column with values. A column with only a legacy converted type (UTF8, DATE, INT_64 and the like) is held to the same rules. parquet-go v0.32 panicked on such schemas and filesql turned the panic into the error; v0.33 reads them, so without this check the column's bytes were rendered as a type they do not hold. filesql now checks the schema itself against the types the Parquet format allows. A FLOAT16 column whose fixed length is not 2 is still loaded as its bytes.
+- A Parquet file whose leaf column carries a logical type its physical type cannot hold is refused with `ErrParsing` ("parquet data is damaged"). Examples are DATE on BYTE_ARRAY, STRING on INT32, INT(64) on INT32, DECIMAL on BOOLEAN, GEOMETRY on INT32, and MAP, LIST or VARIANT on a column with values. A column with only a legacy converted type (UTF8, DATE, INT_64 and the like) is held to the same rules. parquet-go v0.32 panicked on such schemas and filesql turned the panic into the error; v0.33 reads them, so without this check the column's bytes were rendered as a type they do not hold. filesql now checks the schema itself against the types the Parquet format allows. A FLOAT16 column whose fixed length is not 2 is still loaded as its bytes.
 
 ### Changed
 

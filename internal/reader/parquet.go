@@ -660,10 +660,10 @@ type parquetColumn struct {
 
 // parquetLeafAnnotationsFit rejects a schema whose leaf carries a logical type
 // its physical type cannot hold, as the Parquet format defines them: STRING,
-// ENUM, JSON and BSON on BYTE_ARRAY, UUID on FIXED[16], DATE on INT32, an
+// ENUM, JSON, BSON, GEOMETRY and GEOGRAPHY on BYTE_ARRAY, UUID on FIXED[16], DATE on INT32, an
 // INTEGER on the INT32 or INT64 its bit width names, TIMESTAMP on INT64, TIME
 // on INT32 in milliseconds and INT64 otherwise, DECIMAL on INT32, INT64,
-// BYTE_ARRAY or FIXED, and MAP and LIST on groups only. A leaf without a
+// BYTE_ARRAY or FIXED, and MAP, LIST and VARIANT on groups only. A leaf without a
 // logical type is held to the same rules through its legacy converted type,
 // and INTERVAL needs FIXED[12]. Such a schema only comes from damaged or
 // hand-made metadata, and reading it would render the column's bytes as a
@@ -694,7 +694,8 @@ func parquetLeafAnnotationsFit(elements []format.SchemaElement) error {
 func logicalTypeFits(element format.SchemaElement) bool {
 	physical := element.Type.V
 	switch logical := element.LogicalType.Value.(type) {
-	case *format.StringType, *format.EnumType, *format.JsonType, *format.BsonType:
+	case *format.StringType, *format.EnumType, *format.JsonType, *format.BsonType,
+		*format.GeometryType, *format.GeographyType:
 		return physical == format.ByteArray
 	case *format.UUIDType:
 		return physical == format.FixedLenByteArray && element.TypeLength.Valid && element.TypeLength.V == 16
@@ -710,7 +711,7 @@ func logicalTypeFits(element format.SchemaElement) bool {
 		return (millis && physical == format.Int32) || (!millis && physical == format.Int64)
 	case *format.DecimalType:
 		return decimalPhysical(physical)
-	case *format.MapType, *format.ListType:
+	case *format.MapType, *format.ListType, *format.VariantType:
 		return false
 	default:
 		return true
