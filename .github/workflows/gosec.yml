@@ -25,6 +25,6 @@ jobs:
           persist-credentials: false
       # Production code only, as in .golangci.yml. Suppress a finding with
       # `// #nosec G123 -- reason`, which golangci-lint's gosec also honors.
-      - uses: securego/gosec@244f1f6f4d1d0d14f89e79a73dab1219eabb5228 # v2.30.0 post-release action image fix
+      - uses: securego/gosec@4d3f35919d6561487c5a1f528f3086c8f35c34b3 # v2.30.0 post-release action image fix
         with:
           args: './...'
