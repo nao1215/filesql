@@ -15,6 +15,7 @@ import (
 
 	"github.com/nao1215/filesql/internal/infer"
 	"github.com/parquet-go/parquet-go"
+	"github.com/parquet-go/parquet-go/deprecated"
 	"github.com/parquet-go/parquet-go/format"
 )
 
@@ -519,6 +520,9 @@ func readParquet(src io.Reader, opts Options, emit Emit) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if err := parquetLeafAnnotationsFit(file.Metadata().Schema); err != nil {
+		return Result{}, err
+	}
 	if err := parquetPagesFit(at, size, file.Metadata()); err != nil {
 		return Result{}, err
 	}
@@ -652,6 +656,101 @@ type parquetColumn struct {
 	decimal  bool  // DECIMAL(precision, scale) over an int or fixed bytes
 	scale    int32 // the DECIMAL scale
 	uuid     bool  // UUID: sixteen bytes rendered in the canonical hex form
+}
+
+// parquetLeafAnnotationsFit rejects a schema whose leaf carries a logical type
+// its physical type cannot hold, as the Parquet format defines them: STRING,
+// ENUM, JSON, BSON, GEOMETRY and GEOGRAPHY on BYTE_ARRAY, UUID on FIXED[16], DATE on INT32, an
+// INTEGER on the INT32 or INT64 its bit width names, TIMESTAMP on INT64, TIME
+// on INT32 in milliseconds and INT64 otherwise, DECIMAL on INT32, INT64,
+// BYTE_ARRAY or FIXED, and MAP, LIST and VARIANT on groups only. A leaf without a
+// logical type is held to the same rules through its legacy converted type,
+// and INTERVAL needs FIXED[12]. Such a schema only comes from damaged or
+// hand-made metadata, and reading it would render the column's bytes as a
+// type they do not hold. FLOAT16 is left out: a mismatched one is kept as its
+// bytes (see float16Leaves).
+func parquetLeafAnnotationsFit(elements []format.SchemaElement) error {
+	for _, element := range elements {
+		if !element.Type.Valid {
+			continue // a group node has no physical type and holds no column
+		}
+		if element.LogicalType.Value != nil {
+			if !logicalTypeFits(element) {
+				return parseError(nil, "parquet data is damaged: column %q is %s but annotated as %s",
+					element.Name, element.Type.V, element.LogicalType.Value)
+			}
+			continue
+		}
+		if element.ConvertedType.Valid && !convertedTypeFits(element) {
+			return parseError(nil, "parquet data is damaged: column %q is %s but has legacy converted type %d",
+				element.Name, element.Type.V, int32(element.ConvertedType.V))
+		}
+	}
+	return nil
+}
+
+// logicalTypeFits reports whether a leaf's logical type can sit on its
+// physical type (see parquetLeafAnnotationsFit).
+func logicalTypeFits(element format.SchemaElement) bool {
+	physical := element.Type.V
+	switch logical := element.LogicalType.Value.(type) {
+	case *format.StringType, *format.EnumType, *format.JsonType, *format.BsonType,
+		*format.GeometryType, *format.GeographyType:
+		return physical == format.ByteArray
+	case *format.UUIDType:
+		return physical == format.FixedLenByteArray && element.TypeLength.Valid && element.TypeLength.V == 16
+	case *format.DateType:
+		return physical == format.Int32
+	case *format.IntType:
+		return (logical.BitWidth == 64 && physical == format.Int64) ||
+			(logical.BitWidth != 64 && physical == format.Int32)
+	case *format.TimestampType:
+		return physical == format.Int64
+	case *format.TimeType:
+		_, millis := logical.Unit.Value.(*format.MilliSeconds)
+		return (millis && physical == format.Int32) || (!millis && physical == format.Int64)
+	case *format.DecimalType:
+		return decimalPhysical(physical)
+	case *format.MapType, *format.ListType, *format.VariantType:
+		return false
+	default:
+		return true
+	}
+}
+
+// convertedTypeFits reports whether a leaf's legacy converted type can sit on
+// its physical type (see parquetLeafAnnotationsFit).
+func convertedTypeFits(element format.SchemaElement) bool {
+	physical := element.Type.V
+	switch element.ConvertedType.V {
+	case deprecated.UTF8, deprecated.Enum, deprecated.Json, deprecated.Bson:
+		return physical == format.ByteArray
+	case deprecated.Map, deprecated.MapKeyValue, deprecated.List:
+		return false
+	case deprecated.Decimal:
+		return decimalPhysical(physical)
+	case deprecated.Date, deprecated.TimeMillis,
+		deprecated.Int8, deprecated.Int16, deprecated.Int32,
+		deprecated.Uint8, deprecated.Uint16, deprecated.Uint32:
+		return physical == format.Int32
+	case deprecated.TimeMicros, deprecated.TimestampMillis, deprecated.TimestampMicros,
+		deprecated.Int64, deprecated.Uint64:
+		return physical == format.Int64
+	case deprecated.Interval:
+		return physical == format.FixedLenByteArray && element.TypeLength.Valid && element.TypeLength.V == 12
+	default:
+		return true
+	}
+}
+
+// decimalPhysical reports whether DECIMAL may annotate the physical type.
+func decimalPhysical(physical format.Type) bool {
+	switch physical {
+	case format.Int32, format.Int64, format.ByteArray, format.FixedLenByteArray:
+		return true
+	default:
+		return false
+	}
 }
 
 // parquetSchemaLayout reads the file's schema into the header, the column

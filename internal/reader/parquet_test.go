@@ -15,6 +15,7 @@ import (
 
 	"github.com/nao1215/filesql/internal/infer"
 	"github.com/parquet-go/parquet-go"
+	"github.com/parquet-go/parquet-go/deprecated"
 	"github.com/parquet-go/parquet-go/encoding/thrift"
 	"github.com/parquet-go/parquet-go/format"
 	"github.com/stretchr/testify/assert"
@@ -743,4 +744,83 @@ func TestReadParquetReadsAFileWhereItLies(t *testing.T) {
 			assert.Equal(t, streamChunks[i].Records, fileChunks[i].Records)
 		}
 	})
+}
+
+func TestParquetLeafAnnotationsFit(t *testing.T) {
+	t.Parallel()
+
+	leaf := func(physical format.Type, length int32, logical format.LogicalTypeValue) format.SchemaElement {
+		e := format.SchemaElement{Name: "c", LogicalType: format.LogicalType{Value: logical}}
+		e.Type = thrift.New(physical)
+		if length > 0 {
+			e.TypeLength = thrift.New(length)
+		}
+		return e
+	}
+	converted := func(physical format.Type, length int32, legacy deprecated.ConvertedType) format.SchemaElement {
+		e := leaf(physical, length, nil)
+		e.ConvertedType = thrift.New(legacy)
+		return e
+	}
+	millis := format.TimeUnit{Value: &format.MilliSeconds{}}
+	micros := format.TimeUnit{Value: &format.MicroSeconds{}}
+
+	tests := map[string]struct {
+		element format.SchemaElement
+		fits    bool
+	}{
+		"no annotation":                {leaf(format.Double, 0, nil), true},
+		"STRING on BYTE_ARRAY":         {leaf(format.ByteArray, 0, &format.StringType{}), true},
+		"STRING on INT32":              {leaf(format.Int32, 0, &format.StringType{}), false},
+		"JSON on BYTE_ARRAY":           {leaf(format.ByteArray, 0, &format.JsonType{}), true},
+		"ENUM on INT64":                {leaf(format.Int64, 0, &format.EnumType{}), false},
+		"UUID on FIXED[16]":            {leaf(format.FixedLenByteArray, 16, &format.UUIDType{}), true},
+		"UUID on FIXED[8]":             {leaf(format.FixedLenByteArray, 8, &format.UUIDType{}), false},
+		"DATE on INT32":                {leaf(format.Int32, 0, &format.DateType{}), true},
+		"DATE on BYTE_ARRAY":           {leaf(format.ByteArray, 0, &format.DateType{}), false},
+		"INT(16) on INT32":             {leaf(format.Int32, 0, &format.IntType{BitWidth: 16, IsSigned: true}), true},
+		"INT(64) on INT64":             {leaf(format.Int64, 0, &format.IntType{BitWidth: 64, IsSigned: true}), true},
+		"INT(64) on INT32":             {leaf(format.Int32, 0, &format.IntType{BitWidth: 64, IsSigned: true}), false},
+		"INT(32) on INT64":             {leaf(format.Int64, 0, &format.IntType{BitWidth: 32, IsSigned: true}), false},
+		"TIMESTAMP on INT64":           {leaf(format.Int64, 0, &format.TimestampType{Unit: micros}), true},
+		"TIMESTAMP on INT32":           {leaf(format.Int32, 0, &format.TimestampType{Unit: millis}), false},
+		"TIME(MILLIS) on INT32":        {leaf(format.Int32, 0, &format.TimeType{Unit: millis}), true},
+		"TIME(MICROS) on INT64":        {leaf(format.Int64, 0, &format.TimeType{Unit: micros}), true},
+		"TIME(MICROS) on INT32":        {leaf(format.Int32, 0, &format.TimeType{Unit: micros}), false},
+		"MAP on a leaf":                {leaf(format.ByteArray, 0, &format.MapType{}), false},
+		"LIST on a leaf":               {leaf(format.Int32, 0, &format.ListType{}), false},
+		"FLOAT16 on FIXED[4] is kept":  {leaf(format.FixedLenByteArray, 4, &format.Float16Type{}), true},
+		"DECIMAL on BYTE_ARRAY":        {leaf(format.ByteArray, 0, &format.DecimalType{Scale: 2, Precision: 10}), true},
+		"GEOMETRY on BYTE_ARRAY":       {leaf(format.ByteArray, 0, &format.GeometryType{}), true},
+		"GEOMETRY on INT32":            {leaf(format.Int32, 0, &format.GeometryType{}), false},
+		"GEOGRAPHY on BYTE_ARRAY":      {leaf(format.ByteArray, 0, &format.GeographyType{}), true},
+		"GEOGRAPHY on INT32":           {leaf(format.Int32, 0, &format.GeographyType{}), false},
+		"VARIANT on a leaf":            {leaf(format.ByteArray, 0, &format.VariantType{}), false},
+		"DECIMAL on BOOLEAN":           {leaf(format.Boolean, 0, &format.DecimalType{Scale: 0, Precision: 2}), false},
+		"legacy UTF8 on BYTE_ARRAY":    {converted(format.ByteArray, 0, deprecated.UTF8), true},
+		"legacy DATE on BYTE_ARRAY":    {converted(format.ByteArray, 0, deprecated.Date), false},
+		"legacy DATE on INT32":         {converted(format.Int32, 0, deprecated.Date), true},
+		"legacy INT_64 on INT32":       {converted(format.Int32, 0, deprecated.Int64), false},
+		"legacy TIMESTAMP on INT64":    {converted(format.Int64, 0, deprecated.TimestampMillis), true},
+		"legacy MAP on a leaf":         {converted(format.ByteArray, 0, deprecated.Map), false},
+		"legacy DECIMAL on DOUBLE":     {converted(format.Double, 0, deprecated.Decimal), false},
+		"legacy INTERVAL on FIXED[12]": {converted(format.FixedLenByteArray, 12, deprecated.Interval), true},
+		"legacy INTERVAL on INT64":     {converted(format.Int64, 0, deprecated.Interval), false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			group := format.SchemaElement{Name: "schema", LogicalType: format.LogicalType{Value: &format.MapType{}}}
+			group.NumChildren = thrift.New(int32(1))
+			err := parquetLeafAnnotationsFit([]format.SchemaElement{group, tt.element})
+			if tt.fits {
+				assert.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.ErrorIs(t, err, ErrParsing)
+			assert.Contains(t, err.Error(), "parquet data is damaged")
+		})
+	}
 }
