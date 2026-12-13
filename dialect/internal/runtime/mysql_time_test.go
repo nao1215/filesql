@@ -130,6 +130,11 @@ func TestMySQLTimeFunctions(t *testing.T) {
 		{query: `SELECT TIME_TO_SEC('12:30:45.9')`, want: "45045"},
 		{query: `SELECT TIME_TO_SEC('-12:30:45.9')`, want: "-45045"},
 		{query: `SELECT TIME_TO_SEC('839:00:00')`, want: "3020399"},
+		// An hour so large its microseconds pass int64 clamps like any other
+		// hour past 838; these follow that rule rather than an engine reading.
+		{query: `SELECT TIME_TO_SEC('2562047789:00:00')`, want: "3020399"},
+		{query: `SELECT TIME_TO_SEC('-2562047789:00:00')`, want: "-3020399"},
+		{query: `SELECT TIME('2562047789:00:00x')`, want: "838:59:59"},
 		{query: `SELECT TIME_TO_SEC('00:60:00')`, wantNull: true},
 		{query: `SELECT TIME_TO_SEC('00:00:60')`, wantNull: true},
 		{query: `SELECT TIME_TO_SEC('12')`, want: "12"},
@@ -678,5 +683,78 @@ func TestEveryDatetimeHelperStaysInsideTheRange(t *testing.T) {
 				t.Fatalf("%s = %q, want NULL", query, got.String)
 			}
 		})
+	}
+}
+
+// TestMySQLRoundsTheSeventhFractionDigit pins how a fraction written with more
+// than the six digits MySQL keeps is read: the seventh digit rounds the sixth,
+// carrying into the second, the day or the next year. Every want was read from
+// MySQL 8.4.11. MySQL's TIME parsing also looks past the seventh digit in a way
+// this package does not follow, so only seven-digit times are pinned for it.
+func TestMySQLRoundsTheSeventhFractionDigit(t *testing.T) {
+	t.Parallel()
+	checkEngineAnswers(t, dialects.MySQL, []engineCase{
+		{"SELECT MICROSECOND('2020-01-01 10:00:00.1234567')", "123457"},
+		{"SELECT MICROSECOND('2020-01-01 10:00:00.1234564')", "123456"},
+		{"SELECT MICROSECOND('2020-01-01 10:00:00.9999995')", "0"},
+		{"SELECT MICROSECOND('10:00:00.1234565')", "123457"},
+		{"SELECT TIMESTAMP('2020-01-01 10:00:00.1234567')", "2020-01-01 10:00:00.123457"},
+		{"SELECT TIMESTAMP('2020-01-01 10:00:00.1234564')", "2020-01-01 10:00:00.123456"},
+		{"SELECT TIMESTAMP('2020-01-01 10:00:00.123456789')", "2020-01-01 10:00:00.123457"},
+		{"SELECT TIMESTAMP('2020-01-01 00:00:00.00000049')", "2020-01-01 00:00:00.000000"},
+		{"SELECT TIMESTAMP('2020-01-01 00:00:00.00000050')", "2020-01-01 00:00:00.000001"},
+		{"SELECT TIMESTAMP('2020-12-31 23:59:59.9999995')", "2021-01-01 00:00:00.000000"},
+		{"SELECT TIMESTAMP('2020-01-01 10:00:00.1234567', '01:00:00.0000005')", "2020-01-01 11:00:00.123458"},
+		{"SELECT TIMESTAMP('2020-01-01 10:00:00.9999996', '00:00:01')", "2020-01-01 10:00:02.000000"},
+	})
+}
+
+// TestMySQLCompoundIntervalsReadTheirFields pins two rules of a compound
+// INTERVAL value read from MySQL 8.4.11: a value with more fields than its unit
+// names is NULL rather than its rightmost fields, and a microsecond field of six
+// or more digits is a count of microseconds while a shorter one is the fraction
+// it spells.
+func TestMySQLCompoundIntervalsReadTheirFields(t *testing.T) {
+	t.Parallel()
+	checkEngineAnswers(t, dialects.MySQL, []engineCase{
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:2:3' HOUR_MINUTE)", wantNull},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:2' HOUR_MINUTE)", "2020-01-01 01:02:00"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '2' HOUR_MINUTE)", "2020-01-01 00:02:00"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:2:3:4' DAY_SECOND)", "2020-01-02 02:03:04"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:2:3:4:5' DAY_SECOND)", wantNull},
+		{"SELECT DATE_ADD('2020-01-01', INTERVAL '1-2-3' YEAR_MONTH)", wantNull},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1 2:3:4.5.6' DAY_MICROSECOND)", wantNull},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1.5' SECOND_MICROSECOND)", "2020-01-01 00:00:01.500000"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1.000001' SECOND_MICROSECOND)", "2020-01-01 00:00:01.000001"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1.0000001' SECOND_MICROSECOND)", "2020-01-01 00:00:01.000001"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1.1234567' SECOND_MICROSECOND)", "2020-01-01 00:00:02.234567"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1.12345678' SECOND_MICROSECOND)", "2020-01-01 00:00:13.345678"},
+		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:1.1234567' MINUTE_MICROSECOND)", "2020-01-01 00:01:02.234567"},
+	})
+}
+
+// TestParseFractionDigitsJudgesTheSeventhDigit pins the seventh digit of a
+// fraction: 0 to 4 truncate, 5 to 9 round up, and anything else is refused.
+func TestParseFractionDigitsJudgesTheSeventhDigit(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in   string
+		want int64
+		ok   bool
+	}{
+		{"1234560", 123456, true},
+		{"1234564", 123456, true},
+		{"1234565", 123457, true},
+		{"1234569", 123457, true},
+		{"9999999", 1000000, true},
+		{"123456/", 0, false},
+		{"123456:", 0, false},
+		{"123456x", 0, false},
+	}
+	for _, tt := range tests {
+		got, ok := parseFractionDigits(tt.in)
+		if got != tt.want || ok != tt.ok {
+			t.Errorf("parseFractionDigits(%q) = %d, %v, want %d, %v", tt.in, got, ok, tt.want, tt.ok)
+		}
 	}
 }

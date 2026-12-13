@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // This file holds the dialects.MySQL functions that have no dialects.SQLite spelling and no
@@ -237,12 +238,11 @@ func fnMySQLExportSet(args []driver.Value) (driver.Value, error) {
 			return nil, nil
 		}
 	}
+	// A negative count writes all 64 bits, as one past 64 does.
 	if count < 0 {
-		count = 0
-	}
-	if count > 64 {
 		count = 64
 	}
+	count = min(count, 64)
 	parts := make([]string, 0, count)
 	for i := range count {
 		if bits&(1<<uint(i)) != 0 {
@@ -783,6 +783,18 @@ func fnMySQLRegexpInstr(args []driver.Value) (driver.Value, error) {
 			return nil, fmt.Errorf("dialect: REGEXP_INSTR return option %d is not 0 or 1", n)
 		}
 		returnEnd = n
+	}
+	// A NULL occurrence answers NULL before the position is judged, as MySQL
+	// reads every argument before it searches.
+	if len(args) >= 4 && args[3] == nil {
+		return nil, nil
+	}
+	// REGEXP_INSTR alone refuses the position just past the end of a subject
+	// that has characters; REGEXP_SUBSTR and REGEXP_REPLACE find nothing there.
+	if len(args) >= 3 && subject != "" {
+		if pos, posOK := toInt(args[2]); posOK && pos == int64(utf8.RuneCountInString(subject))+1 {
+			return nil, fmt.Errorf("dialect: REGEXP_INSTR position %d is out of bounds", pos)
+		}
 	}
 	loc, ok, err := regexpOccurrence(args, subject, pattern, matchType, "REGEXP_INSTR")
 	if err != nil {

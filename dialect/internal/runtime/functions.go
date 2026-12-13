@@ -16,6 +16,7 @@ import (
 	"maps"
 	"math"
 	"math/big"
+	"math/bits"
 	"regexp"
 	"strconv"
 	"strings"
@@ -163,19 +164,6 @@ func formatTimeOfDayValue(tm time.Time) string {
 		return tm.Format(layoutTimeOnly)
 	}
 	return tm.Format(layoutTimeOnly + ".999999")
-}
-
-// formatTimeOfDayValueScaled writes a time of day with exactly scale digits of
-// fraction. MySQL takes that width from the value it was given, so
-// TIME('13:45:59.100000') keeps six digits and TIME('13:45:59.1') keeps one.
-func formatTimeOfDayValueScaled(tm time.Time, scale int) string {
-	if scale <= 0 {
-		return tm.Format(layoutTimeOnly)
-	}
-	if scale > mysqlFractionScale {
-		scale = mysqlFractionScale
-	}
-	return tm.Format(layoutTimeOnly + "." + strings.Repeat("0", scale))
 }
 
 // Go reference-time fragments for month and weekday names, shared by the dialects.MySQL
@@ -673,10 +661,10 @@ func toInt(v driver.Value) (int64, bool) {
 // value half away from zero, so REPEAT('ab', 2.7) repeats three times, where
 // truncating toward zero left it one short.
 //
-// A string takes the number its leading run spells and truncates it, which is
-// the other rule dialects.MySQL has here: REPEAT('ab', '2.5') repeats twice where
-// REPEAT('ab', 2.5) repeats three times, and a string spelling no number counts
-// zero. Requiring the whole string to parse as an integer made every count read
+// A string takes the integer its leading run spells, which is the other rule
+// dialects.MySQL has here: REPEAT('ab', '2.5') repeats twice where REPEAT('ab',
+// 2.5) repeats three times, a fraction or an exponent after the digits is
+// ignored so '1e1' counts one, and a string spelling no number counts zero. Requiring the whole string to parse as an integer made every count read
 // from a text column -- which is what a cell loaded from a CSV file is -- answer
 // NULL for the whole call.
 func toCount(v driver.Value) (int64, bool) {
@@ -684,11 +672,39 @@ func toCount(v driver.Value) (int64, bool) {
 	case float64:
 		return int64FromFloat(math.Round(x)), true
 	case string:
-		return int64(leadingNumber(x)), true
+		return leadingInteger(x), true
 	case []byte:
-		return int64(leadingNumber(string(x))), true
+		return leadingInteger(string(x)), true
 	}
 	return toInt(v)
+}
+
+// leadingInteger is the integer at the front of s after any leading space,
+// with its sign, and zero when there is none. A magnitude past the range of an
+// int64 is the bound it passed.
+func leadingInteger(s string) int64 {
+	t := strings.TrimLeft(s, " \t\n\v\f\r")
+	negative := false
+	if t != "" && (t[0] == '+' || t[0] == '-') {
+		negative = t[0] == '-'
+		t = t[1:]
+	}
+	var n uint64
+	for i := 0; i < len(t) && t[i] >= '0' && t[i] <= '9'; i++ {
+		hi, lo := bits.Mul64(n, 10)
+		sum, carry := bits.Add64(lo, uint64(t[i]-'0'), 0)
+		if hi|carry != 0 {
+			n = math.MaxUint64
+			break
+		}
+		n = sum
+	}
+	if negative {
+		// The magnitude of math.MinInt64 is one past math.MaxInt64; converting it
+		// wraps to math.MinInt64, whose negation is itself.
+		return -int64(min(n, math.MaxInt64+1)) // #nosec G115 -- clamped to the magnitude of math.MinInt64
+	}
+	return int64(min(n, math.MaxInt64)) // #nosec G115 -- clamped to math.MaxInt64
 }
 
 // int64FromFloat is x as an int64, with an answer for the values a conversion
@@ -1678,12 +1694,15 @@ type padRules struct {
 	emptyOnNegativeLength bool
 	raiseOnNegativeLength bool
 	emptyOnEmptyPad       bool
+	// requirePad refuses the two-argument call, which dialects.MySQL rejects
+	// as an incorrect parameter count.
+	requirePad bool
 }
 
 var (
-	mysqlPadRules      = padRules{emptyOnEmptyPad: true}       //nolint:gochecknoglobals // constant-like
-	postgresqlPadRules = padRules{emptyOnNegativeLength: true} //nolint:gochecknoglobals // constant-like
-	googlesqlPadRules  = padRules{raiseOnNegativeLength: true} //nolint:gochecknoglobals // constant-like
+	mysqlPadRules      = padRules{emptyOnEmptyPad: true, requirePad: true} //nolint:gochecknoglobals // constant-like
+	postgresqlPadRules = padRules{emptyOnNegativeLength: true}             //nolint:gochecknoglobals // constant-like
+	googlesqlPadRules  = padRules{raiseOnNegativeLength: true}             //nolint:gochecknoglobals // constant-like
 )
 
 func padFor(rules padRules, left bool) scalarFn {
@@ -1697,6 +1716,9 @@ func padFor(rules padRules, left bool) scalarFn {
 func pad(args []driver.Value, left bool, rules padRules) (driver.Value, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return nil, fmt.Errorf("dialect: LPAD/RPAD expects 2 or 3 arguments, got %d", len(args))
+	}
+	if rules.requirePad && len(args) != 3 {
+		return nil, fmt.Errorf("dialect: LPAD/RPAD expects 3 arguments, got %d", len(args))
 	}
 	s, ok1 := toString(args[0])
 	n, ok2 := toCount(args[1])
@@ -2687,12 +2709,57 @@ func fnMySQLTimeOfDay(args []driver.Value) (driver.Value, error) {
 		return nil, fmt.Errorf("dialect: TIME expects 1 argument, got %d", len(args))
 	}
 	if tm, ok := toStringTime(args[0]); ok && hasTimeOfDay(args[0]) {
-		return formatTimeOfDayValueScaled(tm, mysqlFractionDigits(args[0])), nil
+		// The time of day is counted in microseconds rather than formatted from
+		// tm, so a fraction that rounds up at 23:59:59 runs into hour 24 as
+		// dialects.MySQL answers instead of wrapping to midnight.
+		micros := (int64(tm.Hour())*3600+int64(tm.Minute())*60+int64(tm.Second()))*microsPerSecond +
+			int64(tm.Nanosecond())/1000
+		if tm.Nanosecond()%1000 >= 500 {
+			micros++
+		}
+		return formatMySQLTimeScaled(micros, mysqlFractionDigits(args[0])), nil
+	}
+	// A time followed by other characters is the time at its front, which is
+	// how dialects.MySQL reads TIME('13:45:59.1x').
+	if s, ok := toString(args[0]); ok {
+		if front, found := mysqlTimeAtFront(s); found {
+			if micros, ok := parseMySQLTime(front); ok {
+				return formatMySQLTimeScaled(micros, mysqlFractionDigits(front)), nil
+			}
+		}
 	}
 	// A value with no clock in it is read as a number the way the cast to TIME
 	// reads one, so TIME('2024-03-05') is 00:20:24 as dialects.MySQL answers rather than
 	// the midnight a date formatted as a time would give.
 	return mysqlTimeFromNumber(args[0]), nil
+}
+
+// mysqlTimeFront matches the "[-]h:m[:s[.f]]" a MySQL TIME reads at the front
+// of a longer string. A fraction counts only after the seconds.
+var mysqlTimeFront = regexp.MustCompile(`^[-+]?[0-9]+:[0-9]+(?::[0-9]+(?:\.[0-9]+)?)?`)
+
+// mysqlTimeAtFront returns the "[-]h:m[:s[.f]]" at the front of s, reporting
+// false when s does not start with an hour and at least one digit of minutes.
+func mysqlTimeAtFront(s string) (string, bool) {
+	front := mysqlTimeFront.FindString(strings.TrimLeft(s, " \t\n\v\f\r"))
+	return front, front != ""
+}
+
+// formatMySQLTimeScaled writes a TIME with exactly scale digits of fraction, at
+// most six. MySQL takes that width from the value it was given, so
+// TIME('13:45:59.100000') keeps six digits and TIME('13:45:59.1') keeps one.
+func formatMySQLTimeScaled(micros int64, scale int) string {
+	sign := ""
+	if micros < 0 {
+		sign = "-"
+		micros = -micros
+	}
+	out := fmt.Sprintf("%s%02d:%02d:%02d", sign, micros/microsPerHour, micros%microsPerHour/microsPerMinute, micros%microsPerMinute/microsPerSecond)
+	if scale <= 0 {
+		return out
+	}
+	scale = min(scale, mysqlFractionScale)
+	return out + "." + fmt.Sprintf("%06d", micros%microsPerSecond)[:scale]
 }
 
 // fnUnixTimestamp implements dialects.MySQL UNIX_TIMESTAMP([date]): the current epoch

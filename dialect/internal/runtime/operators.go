@@ -776,6 +776,9 @@ func fnSimilarTo(args []driver.Value) (driver.Value, error) {
 // fnMySQLOrd implements dialects.MySQL ORD(s): the code of the first character, read as
 // its UTF-8 bytes in big-endian order. A single-byte character therefore gives
 // the same answer as ASCII(), and a multi-byte one does not.
+//
+// This is the answer under a utf8mb4 connection character set, MySQL 8.4's
+// default: ORD('é') is 50089 there and 195 over a latin1 connection.
 func fnMySQLOrd(args []driver.Value) (driver.Value, error) {
 	s, ok := toString(args[0])
 	if !ok {

@@ -3589,3 +3589,150 @@ func TestTheWindowAndAggregateSurfaceAnswers(t *testing.T) {
 		}
 	}
 }
+
+// TestMySQLTimeReadsTheTimeAtTheFront pins TIME() on a value that carries more
+// than a time, read from MySQL 8.4.11: a fraction past six digits rounds on the
+// seventh, a carry past midnight runs into hour 24, and a time followed by
+// other characters is the time at the front. A value whose only clock is an
+// hour with no minutes is the number at its front, as before.
+func TestMySQLTimeReadsTheTimeAtTheFront(t *testing.T) {
+	t.Parallel()
+	checkEngineAnswers(t, dialects.MySQL, []engineCase{
+		{"SELECT TIME('10:00:00.1234567')", "10:00:00.123457"},
+		{"SELECT TIME('10:00:00.9999999')", "10:00:01.000000"},
+		{"SELECT TIME('2020-01-01 10:00:00.1234567')", "10:00:00.123457"},
+		{"SELECT TIME('2020-01-01 23:59:59.9999995')", "24:00:00.000000"},
+		{"SELECT TIME('13:45:59.1')", "13:45:59.1"},
+		{"SELECT TIME('13:45:59.1x')", "13:45:59.1"},
+		{"SELECT TIME(' 13:45:59.1x')", "13:45:59.1"},
+		{"SELECT TIME('13:45:59x')", "13:45:59"},
+		{"SELECT TIME('13:45x')", "13:45:00"},
+		{"SELECT TIME('13:4x')", "13:04:00"},
+		{"SELECT TIME('-1:2:3x')", "-01:02:03"},
+		{"SELECT TIME('100:00:00.5x')", "100:00:00.5"},
+		{"SELECT TIME('1:2:3.4567891x')", "01:02:03.456789"},
+		{"SELECT TIME('13:x')", "00:00:13"},
+		{"SELECT TIME('13x')", "00:00:13"},
+		{"SELECT TIME('abc')", wantNull},
+	})
+}
+
+// TestMySQLCountsReadAStringsLeadingInteger pins how MySQL 8.4.11 reads a
+// string given where a count goes: the integer at its front, with a fraction or
+// an exponent after it ignored, so '0.9e1' counts zero where the number 0.9e1
+// counts nine. LPAD and RPAD take exactly three arguments there.
+func TestMySQLCountsReadAStringsLeadingInteger(t *testing.T) {
+	t.Parallel()
+	checkEngineAnswers(t, dialects.MySQL, []engineCase{
+		{"SELECT LEFT('abcdef', '0.9e1')", ""},
+		{"SELECT LEFT('abcdef', 0.9e1)", "abcdef"},
+		{"SELECT LEFT('abcdef', '1e1')", "a"},
+		{"SELECT LEFT('abcdef', '2.9')", "ab"},
+		{"SELECT LEFT('abcdef', '2.9e1')", "ab"},
+		{"SELECT LEFT('abcdef', ' 3')", "abc"},
+		{"SELECT LEFT('abcdef', '3x')", "abc"},
+		{"SELECT LEFT('abcdef', '+2')", "ab"},
+		{"SELECT LEFT('abcdef', '-1')", ""},
+		{"SELECT LEFT('abcdef', 'x')", ""},
+		{"SELECT LEFT('abcdef', '.9e1')", ""},
+		{"SELECT RIGHT('abcdef', '0.9e1')", ""},
+		{"SELECT REPEAT('a', '1e1')", "a"},
+		{"SELECT LENGTH(SPACE('1e1'))", "1"},
+		{"SELECT LPAD('a', '1e1', 'x')", "a"},
+		{"SELECT LPAD('a', '2.9', 'x')", "xa"},
+		{"SELECT EXPORT_SET(5, 'Y', 'N', ',', '1e1')", "Y"},
+		{"SELECT LPAD('abc', 0)", wantError},
+		{"SELECT RPAD('abc', 0)", wantError},
+		{"SELECT LPAD('abc', 5, 'x')", "xxabc"},
+	})
+}
+
+// TestTextCountsReadTheLeadingIntegerInEveryDialect pins that a count given as
+// text is read by the MySQL rule in the other dialects too. PostgreSQL refuses
+// '1e1' as an integer outright, so no dialect has an engine answer of ten to
+// keep, and one rule for text read from a file is easier to predict.
+func TestTextCountsReadTheLeadingIntegerInEveryDialect(t *testing.T) {
+	t.Parallel()
+	checkEngineAnswers(t, dialects.PostgreSQL, []engineCase{
+		{"SELECT LEFT('abcdef', '1e1')", "a"},
+		{"SELECT RIGHT('abcdef', '2.9')", "ef"},
+		{"SELECT REPEAT('a', '3x')", "aaa"},
+	})
+}
+
+// TestLeadingIntegerReadsTheDigitsAtTheFront pins the integer a MySQL count
+// reads from a string: the digits after an optional sign, every digit kept, and
+// a value past the int64 range clamped to the bound it passed.
+func TestLeadingIntegerReadsTheDigitsAtTheFront(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in   string
+		want int64
+	}{
+		{"", 0},
+		{"x", 0},
+		{"-", 0},
+		{"+x", 0},
+		{"0", 0},
+		{"10", 10},
+		{"90", 90},
+		{"09x", 9},
+		{" \t-12.5", -12},
+		{"+7e3", 7},
+		{"9223372036854775807", math.MaxInt64},
+		{"9223372036854775808", math.MaxInt64},
+		{"99999999999999999999999", math.MaxInt64},
+		{"-9223372036854775808", math.MinInt64},
+		{"-9223372036854775809", math.MinInt64},
+		{"-99999999999999999999999", math.MinInt64},
+	}
+	for _, tt := range tests {
+		if got := leadingInteger(tt.in); got != tt.want {
+			t.Errorf("leadingInteger(%q) = %d, want %d", tt.in, got, tt.want)
+		}
+	}
+}
+
+// TestMySQLTimeAtFrontStopsWhereTheTimeEnds pins how much of a longer string
+// MySQL TIME() reads as a time: an hour and minutes at least, seconds when a
+// digit follows the second colon, and a fraction only after the seconds.
+func TestMySQLTimeAtFrontStopsWhereTheTimeEnds(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in    string
+		want  string
+		found bool
+	}{
+		{"", "", false},
+		{"13", "", false},
+		{"13:", "", false},
+		{"13:x", "", false},
+		{"-:5", "", false},
+		{"13:4", "13:4", true},
+		{"13:4x", "13:4", true},
+		{"13:09:", "13:09", true},
+		{"13:4.5", "13:4", true},
+		{"13:4:5", "13:4:5", true},
+		{"  -13:4:59.", "-13:4:59", true},
+		{"+0:0:0.09x", "+0:0:0.09", true},
+		{"9:59:59.90:1", "9:59:59.90", true},
+	}
+	for _, tt := range tests {
+		got, found := mysqlTimeAtFront(tt.in)
+		if got != tt.want || found != tt.found {
+			t.Errorf("mysqlTimeAtFront(%q) = %q, %v, want %q, %v", tt.in, got, found, tt.want, tt.found)
+		}
+	}
+}
+
+// TestFormatMySQLTimeScaledSignsOnlyANegativeSpan pins that zero is written
+// without a sign and a negative span with one.
+func TestFormatMySQLTimeScaledSignsOnlyANegativeSpan(t *testing.T) {
+	t.Parallel()
+	if got := formatMySQLTimeScaled(0, 0); got != "00:00:00" {
+		t.Errorf("formatMySQLTimeScaled(0, 0) = %q, want 00:00:00", got)
+	}
+	if got := formatMySQLTimeScaled(-1, 6); got != "-00:00:00.000001" {
+		t.Errorf("formatMySQLTimeScaled(-1, 6) = %q, want -00:00:00.000001", got)
+	}
+}
