@@ -6,7 +6,7 @@ require (
 	github.com/klauspost/compress v1.20.5
 	github.com/moov-io/ach v1.70.1
 	github.com/moov-io/wire v0.16.1
-	github.com/parquet-go/parquet-go v0.33.0
+	github.com/parquet-go/parquet-go v0.33.1
 	github.com/pierrec/lz4/v4 v4.1.35
 	github.com/stretchr/testify v1.12.1
 	github.com/ulikunitz/xz v0.5.18
