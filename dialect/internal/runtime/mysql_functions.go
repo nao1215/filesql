@@ -784,6 +784,11 @@ func fnMySQLRegexpInstr(args []driver.Value) (driver.Value, error) {
 		}
 		returnEnd = n
 	}
+	// A NULL occurrence answers NULL before the position is judged, as MySQL
+	// reads every argument before it searches.
+	if len(args) >= 4 && args[3] == nil {
+		return nil, nil
+	}
 	// REGEXP_INSTR alone refuses the position just past the end of a subject
 	// that has characters; REGEXP_SUBSTR and REGEXP_REPLACE find nothing there.
 	if len(args) >= 3 && subject != "" {

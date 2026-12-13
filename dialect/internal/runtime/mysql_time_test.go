@@ -130,6 +130,11 @@ func TestMySQLTimeFunctions(t *testing.T) {
 		{query: `SELECT TIME_TO_SEC('12:30:45.9')`, want: "45045"},
 		{query: `SELECT TIME_TO_SEC('-12:30:45.9')`, want: "-45045"},
 		{query: `SELECT TIME_TO_SEC('839:00:00')`, want: "3020399"},
+		// An hour so large its microseconds pass int64 clamps like any other
+		// hour past 838; these follow that rule rather than an engine reading.
+		{query: `SELECT TIME_TO_SEC('2562047789:00:00')`, want: "3020399"},
+		{query: `SELECT TIME_TO_SEC('-2562047789:00:00')`, want: "-3020399"},
+		{query: `SELECT TIME('2562047789:00:00x')`, want: "838:59:59"},
 		{query: `SELECT TIME_TO_SEC('00:60:00')`, wantNull: true},
 		{query: `SELECT TIME_TO_SEC('00:00:60')`, wantNull: true},
 		{query: `SELECT TIME_TO_SEC('12')`, want: "12"},

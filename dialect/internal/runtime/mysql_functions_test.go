@@ -1069,5 +1069,8 @@ func TestMySQLExportSetAndRegexpInstrBounds(t *testing.T) {
 		{"SELECT REGEXP_INSTR('', 'x', 1)", "0"},
 		{"SELECT REGEXP_SUBSTR('abc', 'c', 4)", wantNull},
 		{"SELECT REGEXP_REPLACE('abc', 'c', 'x', 4)", "abc"},
+		{"SELECT REGEXP_INSTR('a', 'a', 2, NULL)", wantNull},
+		{"SELECT REGEXP_INSTR('a', 'a', 1, NULL)", wantNull},
+		{"SELECT REGEXP_INSTR('a', 'a', 1, 1)", "1"},
 	})
 }

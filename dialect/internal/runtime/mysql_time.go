@@ -96,7 +96,9 @@ func parseMySQLTime(s string) (int64, bool) {
 	if !ok || minutes > 59 {
 		return 0, false
 	}
-	micros := hours*microsPerHour + minutes*microsPerMinute
+	// An hour past the largest TIME clamps whatever follows it, so it is cut to
+	// one past that hour before it is multiplied: 2562047789 hours would wrap.
+	micros := min(hours, mysqlTimeMaxMicros/microsPerHour+1)*microsPerHour + minutes*microsPerMinute
 	if len(fields) == 3 {
 		seconds, frac, ok := parseSecondsField(fields[2])
 		if !ok || seconds > 59 {

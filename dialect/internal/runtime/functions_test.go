@@ -3647,6 +3647,19 @@ func TestMySQLCountsReadAStringsLeadingInteger(t *testing.T) {
 	})
 }
 
+// TestTextCountsReadTheLeadingIntegerInEveryDialect pins that a count given as
+// text is read by the MySQL rule in the other dialects too. PostgreSQL refuses
+// '1e1' as an integer outright, so no dialect has an engine answer of ten to
+// keep, and one rule for text read from a file is easier to predict.
+func TestTextCountsReadTheLeadingIntegerInEveryDialect(t *testing.T) {
+	t.Parallel()
+	checkEngineAnswers(t, dialects.PostgreSQL, []engineCase{
+		{"SELECT LEFT('abcdef', '1e1')", "a"},
+		{"SELECT RIGHT('abcdef', '2.9')", "ef"},
+		{"SELECT REPEAT('a', '3x')", "aaa"},
+	})
+}
+
 // TestLeadingIntegerReadsTheDigitsAtTheFront pins the integer a MySQL count
 // reads from a string: the digits after an optional sign, every digit kept, and
 // a value past the int64 range clamped to the bound it passed.
