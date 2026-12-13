@@ -239,9 +239,10 @@ func fnMySQLExportSet(args []driver.Value) (driver.Value, error) {
 		}
 	}
 	// A negative count writes all 64 bits, as one past 64 does.
-	if count < 0 || count > 64 {
+	if count < 0 {
 		count = 64
 	}
+	count = min(count, 64)
 	parts := make([]string, 0, count)
 	for i := range count {
 		if bits&(1<<uint(i)) != 0 {

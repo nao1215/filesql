@@ -3646,3 +3646,80 @@ func TestMySQLCountsReadAStringsLeadingInteger(t *testing.T) {
 		{"SELECT LPAD('abc', 5, 'x')", "xxabc"},
 	})
 }
+
+// TestLeadingIntegerReadsTheDigitsAtTheFront pins the integer a MySQL count
+// reads from a string: the digits after an optional sign, every digit kept, and
+// a value past the int64 range clamped to the bound it passed.
+func TestLeadingIntegerReadsTheDigitsAtTheFront(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in   string
+		want int64
+	}{
+		{"", 0},
+		{"x", 0},
+		{"-", 0},
+		{"+x", 0},
+		{"0", 0},
+		{"10", 10},
+		{"90", 90},
+		{"09x", 9},
+		{" \t-12.5", -12},
+		{"+7e3", 7},
+		{"9223372036854775807", math.MaxInt64},
+		{"9223372036854775808", math.MaxInt64},
+		{"99999999999999999999999", math.MaxInt64},
+		{"-9223372036854775808", math.MinInt64},
+		{"-9223372036854775809", math.MinInt64},
+		{"-99999999999999999999999", math.MinInt64},
+	}
+	for _, tt := range tests {
+		if got := leadingInteger(tt.in); got != tt.want {
+			t.Errorf("leadingInteger(%q) = %d, want %d", tt.in, got, tt.want)
+		}
+	}
+}
+
+// TestMySQLTimeAtFrontStopsWhereTheTimeEnds pins how much of a longer string
+// MySQL TIME() reads as a time: an hour and minutes at least, seconds when a
+// digit follows the second colon, and a fraction only after the seconds.
+func TestMySQLTimeAtFrontStopsWhereTheTimeEnds(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in    string
+		want  string
+		found bool
+	}{
+		{"", "", false},
+		{"13", "", false},
+		{"13:", "", false},
+		{"13:x", "", false},
+		{"-:5", "", false},
+		{"13:4", "13:4", true},
+		{"13:4x", "13:4", true},
+		{"13:09:", "13:09", true},
+		{"13:4.5", "13:4", true},
+		{"13:4:5", "13:4:5", true},
+		{"  -13:4:59.", "-13:4:59", true},
+		{"+0:0:0.09x", "+0:0:0.09", true},
+		{"9:59:59.90:1", "9:59:59.90", true},
+	}
+	for _, tt := range tests {
+		got, found := mysqlTimeAtFront(tt.in)
+		if got != tt.want || found != tt.found {
+			t.Errorf("mysqlTimeAtFront(%q) = %q, %v, want %q, %v", tt.in, got, found, tt.want, tt.found)
+		}
+	}
+}
+
+// TestFormatMySQLTimeScaledSignsOnlyANegativeSpan pins that zero is written
+// without a sign and a negative span with one.
+func TestFormatMySQLTimeScaledSignsOnlyANegativeSpan(t *testing.T) {
+	t.Parallel()
+	if got := formatMySQLTimeScaled(0, 0); got != "00:00:00" {
+		t.Errorf("formatMySQLTimeScaled(0, 0) = %q, want 00:00:00", got)
+	}
+	if got := formatMySQLTimeScaled(-1, 6); got != "-00:00:00.000001" {
+		t.Errorf("formatMySQLTimeScaled(-1, 6) = %q, want -00:00:00.000001", got)
+	}
+}

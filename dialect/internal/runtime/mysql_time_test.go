@@ -727,3 +727,29 @@ func TestMySQLCompoundIntervalsReadTheirFields(t *testing.T) {
 		{"SELECT DATE_ADD('2020-01-01 00:00:00', INTERVAL '1:1.1234567' MINUTE_MICROSECOND)", "2020-01-01 00:01:02.234567"},
 	})
 }
+
+// TestParseFractionDigitsJudgesTheSeventhDigit pins the seventh digit of a
+// fraction: 0 to 4 truncate, 5 to 9 round up, and anything else is refused.
+func TestParseFractionDigitsJudgesTheSeventhDigit(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in   string
+		want int64
+		ok   bool
+	}{
+		{"1234560", 123456, true},
+		{"1234564", 123456, true},
+		{"1234565", 123457, true},
+		{"1234569", 123457, true},
+		{"9999999", 1000000, true},
+		{"123456/", 0, false},
+		{"123456:", 0, false},
+		{"123456x", 0, false},
+	}
+	for _, tt := range tests {
+		got, ok := parseFractionDigits(tt.in)
+		if got != tt.want || ok != tt.ok {
+			t.Errorf("parseFractionDigits(%q) = %d, %v, want %d, %v", tt.in, got, ok, tt.want, tt.ok)
+		}
+	}
+}

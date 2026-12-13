@@ -683,30 +683,21 @@ func toCount(v driver.Value) (int64, bool) {
 // int64 is the bound it passed.
 func leadingInteger(s string) int64 {
 	t := strings.TrimLeft(s, " \t\n\v\f\r")
-	negative := false
+	end := 0
 	if t != "" && (t[0] == '+' || t[0] == '-') {
-		negative = t[0] == '-'
-		t = t[1:]
+		end = 1
 	}
-	var n uint64
-	for i := 0; i < len(t) && t[i] >= '0' && t[i] <= '9'; i++ {
-		d := uint64(t[i] - '0')
-		if n > (math.MaxUint64-d)/10 {
-			n = math.MaxUint64
-			break
-		}
-		n = n*10 + d
+	signEnd := end
+	for end < len(t) && t[end] >= '0' && t[end] <= '9' {
+		end++
 	}
-	switch {
-	case negative && n > math.MaxInt64:
-		return math.MinInt64
-	case negative:
-		return -int64(n) // #nosec G115 -- n is at most math.MaxInt64 here
-	case n > math.MaxInt64:
-		return math.MaxInt64
-	default:
-		return int64(n) // #nosec G115 -- n is at most math.MaxInt64 here
+	if end == signEnd {
+		return 0
 	}
+	// On a value out of range ParseInt returns the bound it passed, which is
+	// the clamp MySQL applies.
+	n, _ := strconv.ParseInt(t[:end], 10, 64)
+	return n
 }
 
 // int64FromFloat is x as an int64, with an answer for the values a conversion
@@ -2736,39 +2727,15 @@ func fnMySQLTimeOfDay(args []driver.Value) (driver.Value, error) {
 	return mysqlTimeFromNumber(args[0]), nil
 }
 
+// mysqlTimeFront matches the "[-]h:m[:s[.f]]" a MySQL TIME reads at the front
+// of a longer string. A fraction counts only after the seconds.
+var mysqlTimeFront = regexp.MustCompile(`^[-+]?[0-9]+:[0-9]+(?::[0-9]+(?:\.[0-9]+)?)?`)
+
 // mysqlTimeAtFront returns the "[-]h:m[:s[.f]]" at the front of s, reporting
 // false when s does not start with an hour and at least one digit of minutes.
 func mysqlTimeAtFront(s string) (string, bool) {
-	s = strings.TrimLeft(s, " \t\n\v\f\r")
-	i := 0
-	if i < len(s) && (s[i] == '-' || s[i] == '+') {
-		i++
-	}
-	digits := func() int {
-		start := i
-		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-			i++
-		}
-		return i - start
-	}
-	if digits() == 0 {
-		return "", false
-	}
-	for field := range 2 {
-		if i+1 >= len(s) || s[i] != ':' || s[i+1] < '0' || s[i+1] > '9' {
-			if field == 0 {
-				return "", false
-			}
-			return s[:i], true
-		}
-		i++
-		digits()
-	}
-	if i+1 < len(s) && s[i] == '.' && s[i+1] >= '0' && s[i+1] <= '9' {
-		i++
-		digits()
-	}
-	return s[:i], true
+	front := mysqlTimeFront.FindString(strings.TrimLeft(s, " \t\n\v\f\r"))
+	return front, front != ""
 }
 
 // formatMySQLTimeScaled writes a TIME with exactly scale digits of fraction, at
