@@ -16,6 +16,7 @@ import (
 	"maps"
 	"math"
 	"math/big"
+	"math/bits"
 	"regexp"
 	"strconv"
 	"strings"
@@ -683,21 +684,27 @@ func toCount(v driver.Value) (int64, bool) {
 // int64 is the bound it passed.
 func leadingInteger(s string) int64 {
 	t := strings.TrimLeft(s, " \t\n\v\f\r")
-	end := 0
+	negative := false
 	if t != "" && (t[0] == '+' || t[0] == '-') {
-		end = 1
+		negative = t[0] == '-'
+		t = t[1:]
 	}
-	signEnd := end
-	for end < len(t) && t[end] >= '0' && t[end] <= '9' {
-		end++
+	var n uint64
+	for i := 0; i < len(t) && t[i] >= '0' && t[i] <= '9'; i++ {
+		hi, lo := bits.Mul64(n, 10)
+		sum, carry := bits.Add64(lo, uint64(t[i]-'0'), 0)
+		if hi|carry != 0 {
+			n = math.MaxUint64
+			break
+		}
+		n = sum
 	}
-	if end == signEnd {
-		return 0
+	if negative {
+		// The magnitude of math.MinInt64 is one past math.MaxInt64; converting it
+		// wraps to math.MinInt64, whose negation is itself.
+		return -int64(min(n, math.MaxInt64+1)) // #nosec G115 -- clamped to the magnitude of math.MinInt64
 	}
-	// On a value out of range ParseInt returns the bound it passed, which is
-	// the clamp MySQL applies.
-	n, _ := strconv.ParseInt(t[:end], 10, 64)
-	return n
+	return int64(min(n, math.MaxInt64)) // #nosec G115 -- clamped to math.MaxInt64
 }
 
 // int64FromFloat is x as an int64, with an answer for the values a conversion
