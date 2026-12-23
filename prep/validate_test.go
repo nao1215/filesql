@@ -3589,3 +3589,52 @@ func TestValidatorsOnTheEdgesOfTheirRanges(t *testing.T) {
 		}
 	}
 }
+
+// TestComparisonTagsRefuseNaN holds every numeric comparison tag to one answer
+// for a cell that spells NaN. strconv.ParseFloat reads "NaN" as a number, and
+// cmp.Compare sorts NaN below every other number, so max, lt, lte and ne
+// accepted a cell that gt, gte, min and eq refused: "NaN" passed max=100 as if
+// it were at most 100. NaN is not a number the numeric tag accepts either, so a
+// comparison reports it as not a valid number, whichever way it compares.
+func TestComparisonTagsRefuseNaN(t *testing.T) {
+	t.Parallel()
+
+	tags := []string{"eq=5", "ne=5", "gt=0", "gte=0", "lt=100", "lte=100", "min=0", "max=100"}
+	for _, tag := range tags {
+		for _, value := range []string{"NaN", "nan", "+NaN"} {
+			t.Run(tag+" "+value, func(t *testing.T) {
+				t.Parallel()
+
+				validation, _, err := parseValidateTag(tag, true)
+				if err != nil || len(validation) != 1 {
+					t.Fatalf("parseValidateTag(%q) = %d validators, %v; want 1", tag, len(validation), err)
+				}
+				validator, err := specializeValidator(validation[0], false, true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if msg := validator.Validate(value); msg != errMsgValidNumber {
+					t.Errorf("%s on %q: message %q, want %q", tag, value, msg, errMsgValidNumber)
+				}
+			})
+		}
+	}
+}
+
+// TestMaxTagRefusesNaNCell is the same refusal on the path a caller takes: a
+// float64 field under max=100 must not take a cell that spells NaN.
+func TestMaxTagRefusesNaNCell(t *testing.T) {
+	t.Parallel()
+
+	type row struct {
+		Score float64 `name:"score" validate:"max=100"`
+	}
+	var rows []row
+	_, result, err := NewProcessor(FileTypeCSV).Process(strings.NewReader("score\nNaN\n"), &rows)
+	if err != nil {
+		t.Fatalf("Process: %v", err)
+	}
+	if result.ValidRowCount != 0 {
+		t.Errorf("ValidRowCount = %d, want 0: NaN is not at most 100", result.ValidRowCount)
+	}
+}
