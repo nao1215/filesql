@@ -28,8 +28,8 @@ Security fixes are provided for the latest published release series only.
 
 | Version | Supported | Notes |
 |---------|-----------|-------|
-| `0.60.x` | Yes | Current published release series as of October 21, 2026 |
-| `0.59.x` and earlier | No | Upgrade to the latest `0.60.x` release |
+| `0.61.x` | Yes | Current published release series as of December 24, 2026 |
+| `0.60.x` and earlier | No | Upgrade to the latest `0.61.x` release |
 
 Security fixes are not backported to unsupported release series. When the next
 series is published, support moves to it.
