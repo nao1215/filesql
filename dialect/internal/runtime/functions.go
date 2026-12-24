@@ -1756,9 +1756,9 @@ func pad(args []driver.Value, left bool, rules padRules) (driver.Value, error) {
 		return nil, err
 	}
 	length := clampInt(n)
-	runes := []rune(s)
-	if len(runes) >= length {
-		return string(runes[:length]), nil
+	have := utf8.RuneCountInString(s)
+	if have >= length {
+		return s[:runeByteOffset(s, int64(length))], nil
 	}
 	if padStr == "" {
 		// Nothing to pad with and a length still to reach.
@@ -1767,16 +1767,39 @@ func pad(args []driver.Value, left bool, rules padRules) (driver.Value, error) {
 		}
 		return s, nil
 	}
-	padRunes := []rune(padStr)
-	filler := make([]rune, 0, length-len(runes))
-	for len(filler) < length-len(runes) {
-		filler = append(filler, padRunes...)
+	// The filler is whole copies of the pad string and then the start of one
+	// more. A pad string longer than the gap is cut without being counted, so a
+	// short result does not read a long pad string to its end.
+	need := length - have
+	whole := 0
+	partial := padStr[:runeByteOffset(padStr, int64(need))]
+	if len(partial) == len(padStr) {
+		padLen := utf8.RuneCountInString(padStr)
+		whole = need / padLen
+		partial = padStr[:runeByteOffset(padStr, int64(need%padLen))]
 	}
-	filler = filler[:length-len(runes)]
+	// The length argument counts characters and the limit is in bytes, so the
+	// result is sized in bytes before it is built.
+	if err := checkStringLength(name, int64(len(padStr)), int64(whole)); err != nil {
+		return nil, err
+	}
+	size := int64(whole)*int64(len(padStr)) + int64(len(partial)) + int64(len(s))
+	if err := checkStringLength(name, 1, size); err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	b.Grow(clampInt(size))
+	if !left {
+		b.WriteString(s)
+	}
+	for range whole {
+		b.WriteString(padStr)
+	}
+	b.WriteString(partial)
 	if left {
-		return string(filler) + s, nil
+		b.WriteString(s)
 	}
-	return s + string(filler), nil
+	return b.String(), nil
 }
 
 // fnMySQLSubstr implements dialects.MySQL SUBSTRING(s, pos[, len]), which dialects.SQLite's own
