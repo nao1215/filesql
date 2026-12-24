@@ -3736,3 +3736,101 @@ func TestFormatMySQLTimeScaledSignsOnlyANegativeSpan(t *testing.T) {
 		t.Errorf("formatMySQLTimeScaled(-1, 6) = %q, want -00:00:00.000001", got)
 	}
 }
+
+// TestWideCountsAndPositionsAreNotWrapped pins that a count or a position past
+// the range of a 32-bit int is read as the large number it is. Converting it to
+// int wrapped it on a 32-bit build, so 4294967297 was read as 1: LEFT kept one
+// character, LOCATE searched from the start, and REGEXP_REPLACE passed its own
+// range check and then sliced with the unwrapped value, which panics.
+func TestWideCountsAndPositionsAreNotWrapped(t *testing.T) {
+	t.Parallel()
+
+	const wide = int64(1) << 32
+	tests := []struct {
+		name string
+		call func() (driver.Value, error)
+		want driver.Value
+	}{
+		{"mysql LEFT", func() (driver.Value, error) { return mysqlLeftRight([]driver.Value{"abc", wide + 1}, true) }, "abc"},
+		{"mysql RIGHT", func() (driver.Value, error) { return mysqlLeftRight([]driver.Value{"abc", wide + 1}, false) }, "abc"},
+		{"googlesql LEFT", func() (driver.Value, error) { return googlesqlLeftRight([]driver.Value{"abc", wide + 1}, true) }, "abc"},
+		{"postgresql LEFT", func() (driver.Value, error) { return leftRight([]driver.Value{"abc", wide + 1}, true) }, "abc"},
+		{"postgresql LEFT with a negative count", func() (driver.Value, error) { return leftRight([]driver.Value{"abc", -wide - 1}, true) }, ""},
+		{"SPLIT_PART", func() (driver.Value, error) { return fnSplitPart([]driver.Value{"a,b,c", ",", wide + 2}) }, ""},
+		{"SPLIT_PART from the end", func() (driver.Value, error) { return fnSplitPart([]driver.Value{"a,b,c", ",", -wide - 2}) }, ""},
+		{"LOCATE", func() (driver.Value, error) { return fnLocate([]driver.Value{"b", "abc", wide + 1}) }, int64(0)},
+		{"REGEXP_REPLACE occurrence", func() (driver.Value, error) {
+			return fnMySQLRegexpReplace([]driver.Value{"abab", "b", "x", int64(1), wide + 2})
+		}, "abab"},
+		{"INSTR", func() (driver.Value, error) {
+			return int64(instrAt([]rune("abc"), []rune("b"), wide+1, 1)), nil
+		}, int64(0)},
+		{"INSTR from the end", func() (driver.Value, error) {
+			return int64(instrAt([]rune("abc"), []rune("b"), -wide-1, 1)), nil
+		}, int64(0)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tt.call()
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+
+	t.Run("REGEXP_REPLACE position", func(t *testing.T) {
+		t.Parallel()
+		defer func() {
+			if r := recover(); r != nil {
+				t.Errorf("panicked: %v", r)
+			}
+		}()
+		if _, err := fnMySQLRegexpReplace([]driver.Value{"abc", "b", "x", wide + 1}); err == nil {
+			t.Error("a position past the end of the subject must be refused")
+		}
+	})
+
+	// A day count or a year this large names no date either way. What is pinned
+	// is that it is not read as the small number its low 32 bits spell.
+	t.Run("dates", func(t *testing.T) {
+		t.Parallel()
+		got, err := fnDateFromUnixDate([]driver.Value{wide + 1})
+		if err == nil && got == "1970-01-02" {
+			t.Errorf("DATE_FROM_UNIX_DATE read %d days as 1", wide+1)
+		}
+		base := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+		if tm, err := addInterval(base, wide+1, unitDay); err == nil && tm.Equal(base.AddDate(0, 0, 1)) {
+			t.Errorf("an interval of %d days was read as 1", wide+1)
+		}
+		if tm, err := addInterval(base, wide+1, unitWeek); err == nil && tm.Equal(base.AddDate(0, 0, 7)) {
+			t.Errorf("an interval of %d weeks was read as 1", wide+1)
+		}
+		if tm, err := dateFromFields([]driver.Value{wide + 2000, int64(1), int64(1)}); err == nil && tm != nil && tm.Year() == 2000 {
+			t.Errorf("DATE read the year %d as 2000", wide+2000)
+		}
+		if got, err := fnPostgresMakeDate([]driver.Value{wide + 2000, int64(1), int64(1)}); err == nil && got == "2000-01-01" {
+			t.Errorf("MAKE_DATE read the year %d as 2000", wide+2000)
+		}
+	})
+
+	// WEEK reads only the low three bits of its mode, so a wide mode keeps the
+	// answer of the mode those bits spell.
+	t.Run("WEEK mode", func(t *testing.T) {
+		t.Parallel()
+		narrow, err := fnMySQLWeek([]driver.Value{"2024-12-31", int64(1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := fnMySQLWeek([]driver.Value{"2024-12-31", wide + 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != narrow {
+			t.Errorf("WEEK with mode %d = %v, want %v as with mode 1", wide+1, got, narrow)
+		}
+	})
+}

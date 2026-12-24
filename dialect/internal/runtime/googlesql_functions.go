@@ -221,7 +221,7 @@ func dateFromFields(args []driver.Value) (*time.Time, error) {
 	if day < 1 || day > 31 {
 		return nil, fmt.Errorf("dialect: DATE: day %d is out of range", day)
 	}
-	tm := time.Date(int(year), time.Month(month), int(day), 0, 0, 0, 0, time.UTC)
+	tm := time.Date(clampInt(year), time.Month(month), int(day), 0, 0, 0, 0, time.UTC)
 	if int(tm.Month()) != int(month) || tm.Day() != int(day) {
 		return nil, fmt.Errorf("dialect: DATE: %04d-%02d-%02d is not a date", year, month, day)
 	}
@@ -277,7 +277,7 @@ func fnDateFromUnixDate(args []driver.Value) (driver.Value, error) {
 	if !ok {
 		return nil, nil
 	}
-	return unixEpochDay.AddDate(0, 0, int(n)).Format(layoutDateOnly), nil
+	return unixEpochDay.AddDate(0, 0, clampInt(n)).Format(layoutDateOnly), nil
 }
 
 // fnGoogleSQLLastDay implements LAST_DAY(date[, part]): the last day of the
@@ -399,14 +399,16 @@ func fnGoogleSQLInstr(args []driver.Value) (driver.Value, error) {
 func instrAt(source, search []rune, position, occurrence int64) int {
 	if len(search) == 0 {
 		if position > 0 {
-			return int(position)
+			return clampInt(position)
 		}
-		return len(source) + int(position) + 1
+		return len(source) + clampInt(position) + 1
 	}
 	forward := position > 0
-	start := int(position) - 1
-	if !forward {
-		start = len(source) + int(position)
+	var start int
+	if forward {
+		start = clampInt(position) - 1
+	} else {
+		start = len(source) + clampInt(position)
 	}
 	if start < 0 || start > len(source) {
 		return 0

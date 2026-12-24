@@ -865,7 +865,7 @@ func regexpOccurrence(args []driver.Value, subject, pattern, matchType, name str
 		return nil, false, err
 	}
 	start := len(string(runes[:pos-1]))
-	matches := re.FindAllStringIndex(subject[start:], int(occurrence))
+	matches := re.FindAllStringIndex(subject[start:], clampInt(occurrence))
 	if int64(len(matches)) < occurrence {
 		return nil, false, nil
 	}

@@ -58,9 +58,9 @@ func addInterval(tm time.Time, n int64, unit string) (time.Time, error) {
 	case unitMonth:
 		return addMonthsChecked(tm, n, 1)
 	case unitWeek:
-		return tm.AddDate(0, 0, int(n*daysPerWeek)), nil
+		return tm.AddDate(0, 0, clampInt(n*daysPerWeek)), nil
 	case unitDay:
-		return tm.AddDate(0, 0, int(n)), nil
+		return tm.AddDate(0, 0, clampInt(n)), nil
 	case unitHour:
 		return tm.Add(time.Duration(n) * time.Hour), nil
 	case unitMinute:

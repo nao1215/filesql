@@ -655,6 +655,20 @@ func toInt(v driver.Value) (int64, bool) {
 	}
 }
 
+// clampInt narrows an int64 to int, answering the nearest int for a value an
+// int cannot hold. On a 32-bit build a plain conversion keeps the low 32 bits,
+// so a count or a position of 4294967297 was read as 1. The nearest int is
+// still past the end of any string, which is what such a value means.
+func clampInt(n int64) int {
+	if n > math.MaxInt {
+		return math.MaxInt
+	}
+	if n < math.MinInt {
+		return math.MinInt
+	}
+	return int(n)
+}
+
 // toCount converts a driver.Value to the whole number a dialect reads it as
 // where the argument counts things rather than being a numeric result: how many
 // times to repeat, how many spaces, which element of a list. dialects.MySQL rounds such a
@@ -1159,7 +1173,7 @@ const weekModeYear = 2
 // This follows dialects.MySQL's own calculation rather than deriving one, because the
 // years where the four disagree are exactly the ones a derivation gets wrong:
 // 2024-12-31 is week 53 by %u and week 1 of 2025 by %v.
-func mysqlWeek(tm time.Time, mode int) (week, year int) {
+func mysqlWeek(tm time.Time, mode int64) (week, year int) {
 	// dialects.MySQL turns a mode into three flags, inverting the "four or more days"
 	// rule for the Sunday-first modes.
 	const (
@@ -1570,15 +1584,11 @@ func fnMySQLDatePart(args []driver.Value) (driver.Value, error) {
 
 // weekMode reads the optional mode argument dialects.MySQL's week functions take,
 // answering the default when there is none.
-func weekMode(args []driver.Value, defaultMode int) (int, bool) {
+func weekMode(args []driver.Value, defaultMode int64) (int64, bool) {
 	if len(args) < 2 {
 		return defaultMode, true
 	}
-	n, ok := toInt(args[1])
-	if !ok {
-		return 0, false
-	}
-	return int(n), true
+	return toInt(args[1])
 }
 
 // fnMySQLWeek implements dialects.MySQL WEEK(date[, mode]). Mode 0, the default, starts
@@ -1668,7 +1678,7 @@ func fnLocate(args []driver.Value) (driver.Value, error) {
 		}
 		// The start is a character position too, which is what makes it usable
 		// with the position this returns.
-		start = int(pos) - 1
+		start = clampInt(pos - 1)
 	}
 	// MySQL's default collation folds case, so a needle finds a letter in the
 	// other case. The folding maps one rune to one rune, so the position the
@@ -1745,7 +1755,7 @@ func pad(args []driver.Value, left bool, rules padRules) (driver.Value, error) {
 	if err := checkStringLength(name, 1, n); err != nil {
 		return nil, err
 	}
-	length := int(n)
+	length := clampInt(n)
 	runes := []rune(s)
 	if len(runes) >= length {
 		return string(runes[:length]), nil
@@ -2168,7 +2178,7 @@ func repeatWith(args []driver.Value, raiseOnNegative bool) (driver.Value, error)
 	if err := checkStringLength(fnNameRepeat, int64(len(s)), count); err != nil {
 		return nil, err
 	}
-	return strings.Repeat(s, int(count)), nil
+	return strings.Repeat(s, clampInt(count)), nil
 }
 
 // maxStringLength is the longest string a helper will build. It is SQLite's own
@@ -2447,7 +2457,7 @@ func fnSpace(args []driver.Value) (driver.Value, error) {
 	if err := checkStringLength(fnNameSpace, 1, n); err != nil {
 		return nil, err
 	}
-	return strings.Repeat(" ", int(n)), nil
+	return strings.Repeat(" ", clampInt(n)), nil
 }
 
 // fnTruncate implements dialects.MySQL TRUNCATE(x, d): truncate x to d decimal places

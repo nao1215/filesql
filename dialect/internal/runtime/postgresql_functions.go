@@ -1152,7 +1152,7 @@ func fnPostgresMakeDate(args []driver.Value) (driver.Value, error) {
 	if day < 1 || day > 31 {
 		return nil, fmt.Errorf("dialect: MAKE_DATE: day %d is out of range", day)
 	}
-	tm := time.Date(int(year), time.Month(month), int(day), 0, 0, 0, 0, time.UTC)
+	tm := time.Date(clampInt(year), time.Month(month), int(day), 0, 0, 0, 0, time.UTC)
 	if int(tm.Month()) != int(month) || tm.Day() != int(day) {
 		return nil, fmt.Errorf("dialect: MAKE_DATE: %04d-%02d-%02d is not a date", year, month, day)
 	}
