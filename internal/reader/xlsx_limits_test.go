@@ -3,11 +3,15 @@ package reader
 import (
 	"archive/zip"
 	"bytes"
+	"fmt"
 	"io"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/xuri/excelize/v2"
 )
 
 func TestOpenWorkbookRejectsWrappedZipSize(t *testing.T) {
@@ -161,4 +165,80 @@ func TestWorksheetBackslashRelationship(t *testing.T) {
 	})
 	_, _, err := readSheet(t, data)
 	require.NoError(t, err)
+}
+
+// A row is padded with an empty string for every column in front of its last
+// cell, so a sheet with one cell per row in the last column cost 470 KB a row
+// before it was refused. It has to be refused at the first such row.
+func TestReadSheetStopsAtTheFirstRowWiderThanTheHeader(t *testing.T) {
+	const rows = 2000
+	sheet := func(t *testing.T, column string, hidden bool) []byte {
+		t.Helper()
+		book := excelize.NewFile()
+		defer func() { require.NoError(t, book.Close()) }()
+		require.NoError(t, book.SetCellValue("Sheet1", "A1", "a"))
+		require.NoError(t, book.SetCellValue("Sheet1", "B1", "b"))
+		style := 0
+		if hidden {
+			draw := ";;;"
+			var err error
+			style, err = book.NewStyle(&excelize.Style{CustomNumFmt: &draw})
+			require.NoError(t, err)
+		}
+		// Column B is written here and moved in the XML: the library would
+		// write every cell in front of a far one.
+		for r := 2; r <= rows+1; r++ {
+			cell := fmt.Sprintf("B%d", r)
+			require.NoError(t, book.SetCellValue("Sheet1", cell, r))
+			require.NoError(t, book.SetCellStyle("Sheet1", cell, cell, style))
+		}
+		buf, err := book.WriteToBuffer()
+		require.NoError(t, err)
+		return rewritePart(t, buf.Bytes(), "xl/worksheets/sheet1.xml", func(s string) string {
+			return regexp.MustCompile(`r="B(\d\d+|[2-9])"`).ReplaceAllString(s, `r="`+column+`$1"`)
+		})
+	}
+
+	for name, hidden := range map[string]bool{"drawn": false, "hidden by its format": true} {
+		t.Run(name, func(t *testing.T) {
+			_, records, err := readSheet(t, sheet(t, "B", hidden))
+			require.NoError(t, err)
+			require.Len(t, records, rows)
+
+			data := sheet(t, "XFD", hidden)
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			_, _, err = readSheet(t, data)
+			runtime.ReadMemStats(&after)
+
+			require.ErrorIs(t, err, ErrParsing)
+			require.ErrorContains(t, err, "row 2 has 16384 cells where the header has 2")
+			require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(100<<20),
+				"the rows after the first wide one were padded as well")
+		})
+	}
+}
+
+// A header can end in numbers whose format draws nothing. They are columns, so
+// a row that fills them is not too wide.
+func TestReadSheetCountsHiddenHeaderCells(t *testing.T) {
+	t.Parallel()
+	data := hiddenWorkbook(t, []string{"a"}, [][]any{{1}}, 1)
+	book, err := excelize.OpenReader(bytes.NewReader(data))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, book.Close()) }()
+	name := book.GetSheetList()[0]
+	draw := ";;;"
+	style, err := book.NewStyle(&excelize.Style{CustomNumFmt: &draw})
+	require.NoError(t, err)
+	require.NoError(t, book.SetCellValue(name, "B1", 2026))
+	require.NoError(t, book.SetCellStyle(name, "B1", "B1", style))
+	require.NoError(t, book.SetCellValue(name, "B2", "x"))
+	buf, err := book.WriteToBuffer()
+	require.NoError(t, err)
+
+	result, records, err := readSheet(t, buf.Bytes())
+	require.NoError(t, err)
+	require.Equal(t, []string{"a", "2026"}, result.Header)
+	require.Equal(t, [][]string{{"1", "x"}}, records)
 }

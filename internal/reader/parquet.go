@@ -523,6 +523,9 @@ func readParquet(src io.Reader, opts Options, emit Emit) (Result, error) {
 	if err := parquetLeafAnnotationsFit(file.Metadata().Schema); err != nil {
 		return Result{}, err
 	}
+	if err := decimalScalesFit(file.Metadata().Schema); err != nil {
+		return Result{}, err
+	}
 	if err := parquetPagesFit(at, size, file.Metadata()); err != nil {
 		return Result{}, err
 	}
@@ -656,6 +659,27 @@ type parquetColumn struct {
 	decimal  bool  // DECIMAL(precision, scale) over an int or fixed bytes
 	scale    int32 // the DECIMAL scale
 	uuid     bool  // UUID: sixteen bytes rendered in the canonical hex form
+}
+
+// maxDecimalScale is the largest DECIMAL scale, positive or negative, a column
+// is read at. Every value of the column is written out with that many digits,
+// and the scale is a number in the footer that costs the file nothing: at one
+// hundred million, a 288-byte file asked for 600 MB. The widest decimals in
+// common use have 76 digits.
+const maxDecimalScale = 1000
+
+// decimalScalesFit rejects a schema whose DECIMAL column is scaled past
+// maxDecimalScale. It asks the logical type the way columnOfNode does, since
+// that is the scale the values are rendered at.
+func decimalScalesFit(elements []format.SchemaElement) error {
+	for _, element := range elements {
+		decimal, ok := element.LogicalType.Value.(*format.DecimalType)
+		if ok && (decimal.Scale > maxDecimalScale || decimal.Scale < -maxDecimalScale) {
+			return parseError(nil, "parquet data is damaged: column %q has a decimal scale of %d, and at most %d is read",
+				element.Name, decimal.Scale, maxDecimalScale)
+		}
+	}
+	return nil
 }
 
 // parquetLeafAnnotationsFit rejects a schema whose leaf carries a logical type

@@ -8,6 +8,8 @@ import (
 	"io"
 	"path"
 	"strings"
+
+	"github.com/xuri/excelize/v2"
 )
 
 // The normalization has two ways to find the cells whose drawing is not the
@@ -30,6 +32,12 @@ import (
 // sheetCell is a cell of a sheet, numbered the way the rows a read produces are.
 type sheetCell struct {
 	row, col int
+}
+
+// onASheet reports whether a sheet can hold the cell, which a damaged reference
+// may not say.
+func (c sheetCell) onASheet() bool {
+	return c.row >= 1 && c.col >= 1 && c.row <= excelize.TotalRows && c.col <= excelize.MaxColumns
 }
 
 // numberFormatStyles are the styles whose number format draws something other

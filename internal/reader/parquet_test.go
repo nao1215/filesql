@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -822,5 +823,49 @@ func TestParquetLeafAnnotationsFit(t *testing.T) {
 			assert.ErrorIs(t, err, ErrParsing)
 			assert.Contains(t, err.Error(), "parquet data is damaged")
 		})
+	}
+}
+
+// The scale is a number in the file's footer and every value of the column is
+// written out with that many digits, so a 288-byte file asked for 600 MB.
+func TestReadParquetDecimalScale(t *testing.T) {
+	t.Parallel()
+
+	file := func(t *testing.T, scale int) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		w := parquet.NewWriter(&buf, parquet.NewSchema("t", parquet.Group{
+			"d": parquet.Decimal(scale, 9, parquet.Int32Type),
+		}))
+		_, err := w.WriteRows([]parquet.Row{{parquet.Int32Value(1).Level(0, 0, 0)}})
+		require.NoError(t, err)
+		require.NoError(t, w.Close())
+		return buf.Bytes()
+	}
+	read := func(data []byte) (string, error) {
+		var cell string
+		_, err := readParquet(bytes.NewReader(data), Options{}, func(c *Chunk) error {
+			cell = c.Records[0][0]
+			return nil
+		})
+		return cell, err
+	}
+
+	for scale, want := range map[int]string{
+		0:                "1",
+		2:                "0.01",
+		12:               "0.000000000001", // past the precision of 9, and still loaded
+		-2:               "100",
+		maxDecimalScale:  "0." + strings.Repeat("0", maxDecimalScale-1) + "1",
+		-maxDecimalScale: "1" + strings.Repeat("0", maxDecimalScale),
+	} {
+		got, err := read(file(t, scale))
+		require.NoError(t, err, "scale %d", scale)
+		assert.Equal(t, want, got, "scale %d", scale)
+	}
+	for _, scale := range []int{maxDecimalScale + 1, -maxDecimalScale - 1, 1_000_000, math.MinInt32} {
+		_, err := read(file(t, scale))
+		require.ErrorIs(t, err, ErrParsing, "scale %d", scale)
+		assert.Contains(t, err.Error(), "parquet data is damaged", "scale %d", scale)
 	}
 }
