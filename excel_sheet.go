@@ -67,6 +67,11 @@ func excelSheetsOf(sheets []reader.ExcelSheet) []ExcelSheet {
 // behind. Answering that by reopening the file with a spreadsheet library would
 // be a second implementation of the rule filesql itself applies, free to drift
 // from it.
+//
+// The workbook is read whole into memory, and a compressed one is decompressed
+// with no limit, because there is no builder here to take
+// DBBuilder.WithMaxExpandedSize from. Call it on a file a load has already
+// accepted, or check the size of a file from an untrusted source first.
 func ExcelSheetsInFile(path string) (sheets []ExcelSheet, err error) {
 	source, cleanup, err := openDecompressed(path)
 	if err != nil {
