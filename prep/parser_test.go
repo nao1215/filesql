@@ -1599,6 +1599,15 @@ func TestPadRefusesALengthThatCannotBeHeld(t *testing.T) {
 			t.Errorf("%s past the limit: err = %v, want ErrInvalidTagFormat", tag, err)
 		}
 
+		// The limit is in bytes and the length counts characters, so a pad
+		// character of four bytes reaches it at a quarter of the length.
+		if _, err := build(strconv.Itoa(maxPaddedLength/4)+":😀", true); err != nil {
+			t.Errorf("%s with a four-byte pad at the limit must be accepted: %v", tag, err)
+		}
+		if p, err := build(strconv.Itoa(maxPaddedLength/4+1)+":😀", true); !errors.Is(err, ErrInvalidTagFormat) || p != nil {
+			t.Errorf("%s with a four-byte pad past the limit: err = %v, want ErrInvalidTagFormat", tag, err)
+		}
+
 		// Without WithStrictTagParsing an unusable parameter is ignored, which
 		// is what the documented behavior says and what the other tags do.
 		if p, lax := build(strconv.Itoa(maxPaddedLength+1)+":x", false); lax != nil || p != nil {

@@ -668,16 +668,27 @@ func (p *Processor) outputFormat() parser.FileType {
 
 // estimateOutputSize estimates the output buffer size based on headers and records.
 // This helps reduce buffer reallocations during output generation.
+//
+// The estimate is a guess, so it is held to maxOutputEstimate: past that the
+// buffer grows with what is written. Rows times columns times twenty bytes
+// reserved many times the size of a wide table of short cells, and the product
+// does not fit an int on a 32-bit build.
 func (p *Processor) estimateOutputSize(headers []string, records [][]string) int {
 	// Estimate average field length (including delimiter and quotes)
 	const avgFieldLen = 20
 	const lineOverhead = 2 // newline characters
 
-	headerSize := len(headers) * avgFieldLen
-	recordSize := len(records) * (len(headers)*avgFieldLen + lineOverhead)
-
-	return headerSize + recordSize
+	rowSize := int64(len(headers))*avgFieldLen + lineOverhead
+	rows := int64(len(records)) + 1
+	if rowSize > maxOutputEstimate || rows > maxOutputEstimate/rowSize {
+		return maxOutputEstimate
+	}
+	// The header line has no newline counted, as before.
+	return int(rows*rowSize) - lineOverhead
 }
+
+// maxOutputEstimate is the most estimateOutputSize reserves ahead of the write.
+const maxOutputEstimate = 64 << 20
 
 // writeOutput writes the processed data back in the original format.
 //

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 )
 
 // tagParamRegex splits a tag parameter the way the go-playground dialect does:
@@ -294,8 +295,12 @@ func padPrep[T preprocessor](build func(int, rune) T, tag string) func(string, b
 		// pad_left=9223372036854775807 reached make and ended the caller's
 		// process. The tag is written once, so answering once is also cheaper
 		// than answering per value.
-		if length > maxPaddedLength {
-			return nil, invalidPrepParam(strict, "%s length must be at most %d, got %q", tag, maxPaddedLength, value)
+		//
+		// The length counts characters and the limit is in bytes, so the pad
+		// character's width is part of the question: a four-byte character
+		// reaches the limit at a quarter of the length.
+		if length > maxPaddedLength/padRuneLen(padChar) {
+			return nil, invalidPrepParam(strict, "%s must pad to at most %d bytes, got %q", tag, maxPaddedLength, value)
 		}
 		return build(length, padChar), nil
 	}
@@ -306,6 +311,15 @@ func padPrep[T preprocessor](build func(int, rune) T, tag string) func(string, b
 // prep's output is read into SQLite: a value longer than this could not be
 // loaded even if it could be built.
 const maxPaddedLength = 1_000_000_000
+
+// padRuneLen is the number of bytes strings.Builder.WriteRune writes for the
+// pad character, which is three for a value that is not a character.
+func padRuneLen(r rune) int {
+	if n := utf8.RuneLen(r); n > 0 {
+		return n
+	}
+	return utf8.RuneLen(utf8.RuneError)
+}
 
 // invalidPrepParam is the answer to a parameter a tag cannot work with: the
 // error in strict mode, and nothing at all in non-strict mode, where the
