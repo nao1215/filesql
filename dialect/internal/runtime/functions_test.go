@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	goruntime "runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -3833,4 +3834,57 @@ func TestWideCountsAndPositionsAreNotWrapped(t *testing.T) {
 			t.Errorf("WEEK with mode %d = %v, want %v as with mode 1", wide+1, got, narrow)
 		}
 	})
+}
+
+// TestPadCountsItsResultInBytes pins that LPAD and RPAD hold their result to the
+// bytes a string can hold. The length argument counts characters, and it alone
+// was checked against the limit, so a pad of four-byte characters built a result
+// four times past it.
+func TestPadCountsItsResultInBytes(t *testing.T) {
+	t.Parallel()
+
+	for _, left := range []bool{true, false} {
+		// 300,000,000 four-byte characters are 1.2 GB.
+		if _, err := pad([]driver.Value{"", int64(300_000_000), "😀"}, left, mysqlPadRules); err == nil {
+			t.Errorf("left=%v: a result past maxStringLength bytes must be refused", left)
+		}
+		// The source counts toward the result too.
+		wide := strings.Repeat("😀", 10)
+		got, err := pad([]driver.Value{wide, int64(12), "é"}, left, mysqlPadRules)
+		want := wide + "éé"
+		if left {
+			want = "éé" + wide
+		}
+		if err != nil || got != want {
+			t.Errorf("left=%v: got %#v, %v, want %q", left, got, err, want)
+		}
+	}
+}
+
+// TestPadBuildsOnlyTheFillerItKeeps pins that the pad string is read no further
+// than the characters the result takes from it, and that the filler is written
+// once. A one-character result used to decode the whole pad string into runes,
+// and a long result held four bytes for every character on the way.
+//
+// It is not parallel: it reads the bytes the process allocated around a call,
+// and the parallel tests wait until it returns.
+func TestPadBuildsOnlyTheFillerItKeeps(t *testing.T) { //nolint:paralleltest // measures process-wide allocation
+	allocated := func(args []driver.Value, left bool) uint64 {
+		t.Helper()
+		var before, after goruntime.MemStats
+		goruntime.ReadMemStats(&before)
+		if _, err := pad(args, left, mysqlPadRules); err != nil {
+			t.Fatal(err)
+		}
+		goruntime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+
+	if n := allocated([]driver.Value{"", int64(1), strings.Repeat("x", 1<<16)}, true); n >= 1<<10 {
+		t.Errorf("a one-character result allocated %d bytes", n)
+	}
+	// One buffer of the result's size, with room for the allocator's rounding.
+	if n := allocated([]driver.Value{"ab", int64(1 << 16), "xy"}, false); n >= 3<<16 {
+		t.Errorf("a %d-byte result allocated %d bytes", 1<<16, n)
+	}
 }
