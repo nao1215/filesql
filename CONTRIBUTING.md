@@ -35,7 +35,7 @@ that release. The unit-test matrix runs the newest release alongside it, so that
 `govulncheck` runs on every pull request and on `main`. To run it yourself:
 
 ```bash
-go install golang.org/x/vuln/cmd/govulncheck@v1.7.0
+go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
 govulncheck ./...
 ```
 
@@ -90,6 +90,10 @@ A good PR for this repository usually does four things:
 4. Updates `CHANGELOG.md` when the change matters to users.
 
 Use the PR template. Keep the diff focused. If a change is broad, split it into reviewable commits even when it ships in one PR.
+
+## AI assistants
+
+You may use an LLM to write a contribution. Do not add a `Co-authored-by:` trailer or a "Generated with" line for an AI tool. A pull request that has one is closed, because it shows this file was not read.
 
 ## Documentation
 
