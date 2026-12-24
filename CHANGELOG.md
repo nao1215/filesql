@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.61.0] - 2026-12-24
 
 ### Fixed
 
@@ -2582,6 +2582,7 @@ For users upgrading from v0.3.x:
 - Multi-language documentation (7 languages)
 - Standard database/sql interface implementation
 
+[0.61.0]: https://github.com/nao1215/filesql/compare/v0.60.8...v0.61.0
 [0.60.8]: https://github.com/nao1215/filesql/compare/v0.60.7...v0.60.8
 [0.60.7]: https://github.com/nao1215/filesql/compare/v0.60.6...v0.60.7
 [0.60.6]: https://github.com/nao1215/filesql/compare/v0.60.5...v0.60.6
