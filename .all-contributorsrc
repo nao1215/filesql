@@ -68,6 +68,16 @@
       "contributions": [
         "code"
       ]
+    },
+    {
+      "login": "iefken",
+      "name": "Iefken",
+      "avatar_url": "https://avatars.githubusercontent.com/u/27020088?v=4",
+      "profile": "https://github.com/iefken",
+      "contributions": [
+        "bug",
+        "code"
+      ]
     }
   ]
 }
