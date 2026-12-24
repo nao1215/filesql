@@ -255,8 +255,11 @@ func (b *DBBuilder) SetDefaultChunkSize(size int) *DBBuilder {
 // compressed source may decompress to at most this many bytes. And an XLSX row
 // or LTSV record that names fewer cells than its table has columns has the rest
 // filled in, and at most this many cells are filled in for one table, each
-// counted as one byte. Neither costs the file anything. 65 KB of gzip can hold
-// gigabytes, and 8 KB of workbook can ask for forty million cells.
+// counted as one byte. In a workbook the empty cells in front of the last one
+// a row stores count as well, since a row that stores only its last cell has
+// the ones before it filled in the same way. Neither costs the file anything.
+// 65 KB of gzip can hold gigabytes, and 8 KB of workbook can ask for forty
+// million cells.
 //
 // The limit covers the load. ExcelSheetsInFile and the read an in-place save
 // does of the file it is about to replace decompress a workbook with no limit.
