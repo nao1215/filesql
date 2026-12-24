@@ -660,7 +660,15 @@ func toInt(v driver.Value) (int64, bool) {
 // so a count or a position of 4294967297 was read as 1. The nearest int is
 // still past the end of any string, which is what such a value means.
 func clampInt(n int64) int {
-	return int(min(max(n, math.MinInt), math.MaxInt))
+	// Written as two comparisons because that is the form the code scanner
+	// reads as a bound; with min and max it reported the conversion again.
+	if n > math.MaxInt {
+		return math.MaxInt
+	}
+	if n < math.MinInt {
+		return math.MinInt
+	}
+	return int(n)
 }
 
 // toCount converts a driver.Value to the whole number a dialect reads it as
