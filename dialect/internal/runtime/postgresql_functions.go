@@ -357,7 +357,8 @@ func fnPostgresMakeInterval(args []driver.Value) (driver.Value, error) {
 	monthsField := math.Trunc(fields[0])*12 + math.Trunc(fields[1])
 	daysField := math.Trunc(fields[2])*7 + math.Trunc(fields[3])
 	// Written as what fits, so a NaN is refused with everything else that does not.
-	if !(math.Abs(monthsField) <= math.MaxInt32 && math.Abs(daysField) <= math.MaxInt32) {
+	fits := func(field float64) bool { return field >= math.MinInt32 && field <= math.MaxInt32 }
+	if !fits(monthsField) || !fits(daysField) {
 		return nil, errors.New("dialect: MAKE_INTERVAL: the interval is out of range")
 	}
 	months, days := int(monthsField), int(daysField)

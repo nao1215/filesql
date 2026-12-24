@@ -1749,6 +1749,15 @@ func pad(args []driver.Value, left bool, rules padRules) (driver.Value, error) {
 	if err := checkStringLength(name, 1, n); err != nil {
 		return nil, err
 	}
+	// A byte that is not UTF-8 is written out as U+FFFD, as it was when the
+	// work was done on runes. Left as it is, two such bytes from the end of one
+	// copy of the pad and the start of the next could join into one character.
+	if !utf8.ValidString(s) {
+		s = string([]rune(s))
+	}
+	if !utf8.ValidString(padStr) {
+		padStr = string([]rune(padStr))
+	}
 	length := clampInt(n)
 	have := utf8.RuneCountInString(s)
 	if have >= length {

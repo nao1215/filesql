@@ -97,14 +97,21 @@ func readLTSV(src io.Reader, opts Options, emit Emit) (Result, error) {
 	// without a set built per line.
 	namedAt := make([]int, len(header))
 	lineNum := 0
+	// named is the values one line names and the column each goes to. It is
+	// reused from line to line, and the record is built from it only once the
+	// line is known to be kept, so a skipped line costs no record.
+	type namedValue struct {
+		column int
+		value  string
+	}
+	var named []namedValue
 	for rest, more := content, true; more; {
 		var line string
 		line, rest, more = strings.Cut(rest, "\n")
 		lineNum++
 		// Labels are compared folded; see LTSVLabelKey. A record's value goes to
 		// the column the first record named, whatever case this one wrote it in.
-		var record []string
-		named := 0
+		named = named[:0]
 		var unlabeled []string
 		for pairs, morePairs := ltsvLine(line), true; morePairs; {
 			var pair string
@@ -121,7 +128,7 @@ func readLTSV(src io.Reader, opts Options, emit Emit) (Result, error) {
 				continue
 			}
 			if strings.ContainsRune(key, 0) {
-				return Result{}, columnNameNULError(key, named+1)
+				return Result{}, columnNameNULError(key, len(named)+1)
 			}
 			// A label repeated within the same record cannot be two distinct
 			// columns; keeping the last value would silently drop the earlier one,
@@ -131,13 +138,9 @@ func readLTSV(src io.Reader, opts Options, emit Emit) (Result, error) {
 				return Result{}, duplicateColumnError("%q in LTSV record", key)
 			}
 			namedAt[column] = lineNum
-			named++
-			if record == nil {
-				record = make([]string, len(header))
-			}
-			record[column] = value
+			named = append(named, namedValue{column: column, value: value})
 		}
-		if named == 0 && len(unlabeled) == 0 {
+		if len(named) == 0 && len(unlabeled) == 0 {
 			continue
 		}
 		rowNum++
@@ -154,8 +157,9 @@ func readLTSV(src io.Reader, opts Options, emit Emit) (Result, error) {
 			}
 		}
 
-		if record == nil {
-			record = make([]string, len(header))
+		record := make([]string, len(header))
+		for _, n := range named {
+			record[n.column] = n.value
 		}
 		result.Total++
 		if err := rows.add(record); err != nil {

@@ -1601,7 +1601,7 @@ func TestPadRefusesALengthThatCannotBeHeld(t *testing.T) {
 
 		// The limit is in bytes and the length counts characters, so a pad
 		// character of four bytes reaches it at a quarter of the length.
-		if _, err := build(strconv.Itoa(maxPaddedLength/4)+":😀", true); err != nil {
+		if p, err := build(strconv.Itoa(maxPaddedLength/4)+":😀", true); err != nil || p == nil {
 			t.Errorf("%s with a four-byte pad at the limit must be accepted: %v", tag, err)
 		}
 		if p, err := build(strconv.Itoa(maxPaddedLength/4+1)+":😀", true); !errors.Is(err, ErrInvalidTagFormat) || p != nil {
