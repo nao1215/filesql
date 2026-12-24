@@ -70,8 +70,9 @@ func excelSheetsOf(sheets []reader.ExcelSheet) []ExcelSheet {
 //
 // The workbook is read whole into memory, and a compressed one is decompressed
 // with no limit, because there is no builder here to take
-// DBBuilder.WithMaxExpandedSize from. Call it on a file a load has already
-// accepted, or check the size of a file from an untrusted source first.
+// DBBuilder.WithMaxExpandedSize from. The size of a compressed file on disk
+// says nothing about what it decompresses to, so for a file from an untrusted
+// source, call this only once a load has accepted the file.
 func ExcelSheetsInFile(path string) (sheets []ExcelSheet, err error) {
 	source, cleanup, err := openDecompressed(path)
 	if err != nil {
