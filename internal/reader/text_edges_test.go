@@ -3,6 +3,7 @@ package reader
 import (
 	"errors"
 	"io"
+	"runtime"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -233,6 +234,50 @@ func TestLTSVCountsAndNumbersItsRows(t *testing.T) {
 	_, _, err = readText(t, "a:1\tb\x00:2\n", FormatLTSV, Options{})
 	require.ErrorIs(t, err, ErrInvalidData)
 	assert.Contains(t, err.Error(), "column 2,")
+}
+
+// TestLTSVReadsWithoutCopiesOfTheInput pins what reading LTSV allocates. The
+// input was held three times over (the bytes, a string of them and a slice of
+// every line) and each line built two maps, so 400 KB of short records
+// allocated about a hundred times its size.
+//
+// It is not parallel: it reads the bytes the process allocated around the call.
+func TestLTSVReadsWithoutCopiesOfTheInput(t *testing.T) { //nolint:paralleltest // measures process-wide allocation
+	const lines = 100_000
+	body := strings.Repeat("a:1\n", lines)
+
+	rows := 0
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	result, err := readLTSV(strings.NewReader(body), Options{}, func(c *Chunk) error {
+		rows += len(c.Records)
+		return nil
+	})
+	runtime.ReadMemStats(&after)
+	require.NoError(t, err)
+	assert.Equal(t, lines, rows)
+	assert.Equal(t, lines, result.Total)
+
+	allocated := after.TotalAlloc - before.TotalAlloc
+	t.Logf("%d bytes of input allocated %d bytes", len(body), allocated)
+	// A four-byte record costs a slice header and a string header to hold, which
+	// is where what remains goes: about 24 times the input, against 240 before.
+	assert.Less(t, allocated, uint64(32*len(body)))
+}
+
+// TestLTSVPlacesValuesByLabel pins where a record's values land when records
+// name their labels in different orders and cases, and what a record that
+// names none of a column gets.
+func TestLTSVPlacesValuesByLabel(t *testing.T) {
+	t.Parallel()
+
+	result, records, err := readText(t, "b:1\ta:2\nA:3\tc:4\r\nc:5\n", FormatLTSV, Options{})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"b", "a", "c"}, result.Header)
+	assert.Equal(t, [][]string{{"1", "2", ""}, {"", "3", "4"}, {"", "", "5"}}, records)
+
+	_, _, err = readText(t, "a:1\tA:2\n", FormatLTSV, Options{})
+	require.ErrorIs(t, err, ErrDuplicateColumn)
 }
 
 // TestJSONReportsWhereItStopped pins the element and line numbers a JSON read
