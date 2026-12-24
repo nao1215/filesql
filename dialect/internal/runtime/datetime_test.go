@@ -524,3 +524,82 @@ func TestDateArithmeticDoesNotWrap(t *testing.T) {
 		t.Errorf("stride = %v, %v, want 192h", width, err)
 	}
 }
+
+// TestCheckedDateHelpersAtTheirBounds pins the edges of the helpers the
+// arithmetic above goes through: the last day count addDays takes, the sums
+// addNoOverflow lets through, and the fields the constructors accept.
+func TestCheckedDateHelpersAtTheirBounds(t *testing.T) {
+	t.Parallel()
+
+	base := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	if maxDayShift < 9999*365 {
+		t.Fatalf("maxDayShift = %d does not cover the range of a date", maxDayShift)
+	}
+	for _, days := range []int64{maxDayShift, -maxDayShift, 0, 1} {
+		if _, err := addDays(base, days); err != nil {
+			t.Errorf("addDays(%d) = %v, want no error", days, err)
+		}
+	}
+	for _, days := range []int64{maxDayShift + 1, -maxDayShift - 1} {
+		if _, err := addDays(base, days); err == nil {
+			t.Errorf("addDays(%d) was accepted", days)
+		}
+	}
+
+	sums := []struct {
+		a, b int64
+		want int64
+		ok   bool
+	}{
+		{0, 0, 0, true},
+		{5, 0, 5, true},
+		{math.MaxInt64, 0, math.MaxInt64, true},
+		{math.MinInt64, 0, math.MinInt64, true},
+		{math.MaxInt64 - 1, 1, math.MaxInt64, true},
+		{math.MinInt64 + 1, -1, math.MinInt64, true},
+		{math.MaxInt64, 1, 0, false},
+		{math.MinInt64, -1, 0, false},
+		{3, -5, -2, true},
+	}
+	for _, tt := range sums {
+		if got, ok := addNoOverflow(tt.a, tt.b); got != tt.want || ok != tt.ok {
+			t.Errorf("addNoOverflow(%d, %d) = %d, %v, want %d, %v", tt.a, tt.b, got, ok, tt.want, tt.ok)
+		}
+	}
+
+	fields := []struct {
+		name    string
+		fn      scalarFn
+		args    []driver.Value
+		want    driver.Value
+		wantErr bool
+	}{
+		{"DATE in year 1", fnGoogleSQLDate, []driver.Value{int64(1), int64(1), int64(1)}, "0001-01-01", false},
+		{"DATE in year 9999", fnGoogleSQLDate, []driver.Value{int64(9999), int64(12), int64(31)}, "9999-12-31", false},
+		{"DATE in year 0", fnGoogleSQLDate, []driver.Value{int64(0), int64(1), int64(1)}, nil, true},
+		{"DATE in year 10000", fnGoogleSQLDate, []driver.Value{int64(10000), int64(1), int64(1)}, nil, true},
+		{"MAKE_DATE in year 1", fnPostgresMakeDate, []driver.Value{int64(1), int64(1), int64(1)}, "0001-01-01", false},
+		{"MAKE_DATE in year 0", fnPostgresMakeDate, []driver.Value{int64(0), int64(1), int64(1)}, nil, true},
+		{"MAKE_DATE in year 10000", fnPostgresMakeDate, []driver.Value{int64(10000), int64(1), int64(1)}, nil, true},
+		{"MAKE_INTERVAL at the last month", fnPostgresMakeInterval, []driver.Value{int64(0), int64(math.MaxInt32)}, "178956970 years 7 mons", false},
+		{"MAKE_INTERVAL past the last month", fnPostgresMakeInterval, []driver.Value{int64(0), int64(math.MaxInt32 + 1)}, nil, true},
+		{"MAKE_INTERVAL at the last day", fnPostgresMakeInterval, []driver.Value{int64(0), int64(0), int64(0), int64(math.MaxInt32)}, "2147483647 days", false},
+		{"MAKE_INTERVAL past the last day", fnPostgresMakeInterval, []driver.Value{int64(0), int64(0), int64(0), int64(math.MaxInt32 + 1)}, nil, true},
+		{"an interval added with a sign that is not one", fnIntervalTextAdd, []driver.Value{"2000-01-01", "1 day", int64(2)}, nil, false},
+		{"an interval of zero and one day", fnIntervalTextAdd, []driver.Value{"2000-01-01", "0 days 1 day 0 months", int64(1)}, "2000-01-02 00:00:00", false},
+		{"MinInt64 days subtracted", fnIntervalTextAdd, []driver.Value{"2000-01-01", "-9223372036854775808 days", int64(-1)}, nil, false},
+		{"LPAD to the length it has, with nothing to pad with", padFor(mysqlPadRules, true), []driver.Value{"abc", int64(3), ""}, "abc", false},
+	}
+	for _, tt := range fields {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tt.fn(tt.args)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v (got %#v)", err, tt.wantErr, got)
+			}
+			if got != tt.want {
+				t.Errorf("got %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}

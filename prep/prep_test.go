@@ -1205,3 +1205,25 @@ func TestLtrimAndRtrimAgreeWithUnicodeIsSpace(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestPadReservesTheBytesOfItsPadCharacter pins that a pad builds its value in
+// one allocation whatever the width of the pad character. The reservation was
+// one byte for each character added, so a pad of four-byte characters outgrew
+// it and the builder copied the value as it grew.
+//
+// It is not parallel: it counts the allocations of the whole process.
+func TestPadReservesTheBytesOfItsPadCharacter(t *testing.T) { //nolint:paralleltest // counts process-wide allocations
+	for name, p := range map[string]preprocessor{
+		"pad_left":  newPadLeftPreprocessor(400, '😀'),
+		"pad_right": newPadRightPreprocessor(400, '😀'),
+	} {
+		var got string
+		allocs := testing.AllocsPerRun(20, func() { got = p.Process("x") })
+		if allocs != 1 {
+			t.Errorf("%s allocated %v times, want 1", name, allocs)
+		}
+		if want := 1 + 399*len("😀"); len(got) != want {
+			t.Errorf("%s built %d bytes, want %d", name, len(got), want)
+		}
+	}
+}

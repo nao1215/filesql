@@ -660,13 +660,7 @@ func toInt(v driver.Value) (int64, bool) {
 // so a count or a position of 4294967297 was read as 1. The nearest int is
 // still past the end of any string, which is what such a value means.
 func clampInt(n int64) int {
-	if n > math.MaxInt {
-		return math.MaxInt
-	}
-	if n < math.MinInt {
-		return math.MinInt
-	}
-	return int(n)
+	return int(min(max(n, math.MinInt), math.MaxInt))
 }
 
 // toCount converts a driver.Value to the whole number a dialect reads it as
@@ -1779,10 +1773,8 @@ func pad(args []driver.Value, left bool, rules padRules) (driver.Value, error) {
 		partial = padStr[:runeByteOffset(padStr, int64(need%padLen))]
 	}
 	// The length argument counts characters and the limit is in bytes, so the
-	// result is sized in bytes before it is built.
-	if err := checkStringLength(name, int64(len(padStr)), int64(whole)); err != nil {
-		return nil, err
-	}
+	// result is sized in bytes before it is built. Neither factor passes the
+	// limit, so the product fits an int64.
 	size := int64(whole)*int64(len(padStr)) + int64(len(partial)) + int64(len(s))
 	if err := checkStringLength(name, 1, size); err != nil {
 		return nil, err

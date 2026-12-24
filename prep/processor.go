@@ -680,7 +680,7 @@ func (p *Processor) estimateOutputSize(headers []string, records [][]string) int
 
 	rowSize := int64(len(headers))*avgFieldLen + lineOverhead
 	rows := int64(len(records)) + 1
-	if rowSize > maxOutputEstimate || rows > maxOutputEstimate/rowSize {
+	if rows > maxOutputEstimate/rowSize {
 		return maxOutputEstimate
 	}
 	// The header line has no newline counted, as before.
