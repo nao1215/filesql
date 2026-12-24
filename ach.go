@@ -286,7 +286,7 @@ func loadParsedTablesIntoDatabase(ctx context.Context, db dbtx, tables []*table,
 				return fmt.Errorf("%w: table '%s' already exists", ErrDuplicateTable, t.getName())
 			}
 			// Replace mode: drop the old table so the reloaded file's tables win.
-			if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS "`+t.getName()+`"`); err != nil {
+			if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS `+quoteIdentifier(t.getName())); err != nil {
 				return fmt.Errorf("%w: failed to drop existing table %s: %w", ErrDatabaseOperation, t.getName(), err)
 			}
 		}

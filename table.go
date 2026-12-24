@@ -133,9 +133,9 @@ func tableFromFilePath(filePath string) string {
 // meant to. Column names are taken from the data unchanged -- a CSV header, an
 // XLSX cell, a Parquet field -- and a double quote is legal in all three, so a
 // name that carries one would otherwise break the CREATE TABLE it is written
-// into. Table names reach a statement already sanitized to letters, digits, and
-// underscores, but they are quoted through here too so every identifier the
-// package emits is escaped by one rule.
+// into. A table name taken from a path is already sanitized to letters, digits,
+// and underscores, but one given to AddReader is kept as the caller wrote it, so
+// every identifier the package emits is escaped by this one rule.
 func quoteIdentifier(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }

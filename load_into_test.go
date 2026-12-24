@@ -169,6 +169,61 @@ func TestLoadInto_ReplacesSameNamedTable(t *testing.T) {
 	assert.Equal(t, 1, id)
 }
 
+// TestLoadInto_TableNameHoldingADoubleQuote pins that the drop a replacing load
+// starts with quotes the table name the way every other statement does. AddReader
+// keeps the name the caller gives it, and a string handed to Exec runs every
+// statement it holds, so a name that ended the identifier early ran the rest of
+// itself against the caller's database.
+func TestLoadInto_TableNameHoldingADoubleQuote(t *testing.T) {
+	book := excelize.NewFile()
+	require.NoError(t, book.SetSheetRow("Sheet1", "A1", &[]any{"v"}))
+	require.NoError(t, book.SetSheetRow("Sheet1", "A2", &[]any{1}))
+	workbook, err := book.WriteToBuffer()
+	require.NoError(t, err)
+	require.NoError(t, book.Close())
+
+	inputs := []struct {
+		name     string
+		body     string
+		fileType FileType
+		suffix   string // what the load adds to the caller's table name
+	}{
+		{name: "a numeric column, copied out of staging", body: "v\n1\n", fileType: FileTypeCSV},
+		{name: "a text column, renamed out of staging", body: "v\na\n", fileType: FileTypeCSV},
+		{name: "a workbook, typed as it is read", body: workbook.String(), fileType: FileTypeXLSX, suffix: "_Sheet1"},
+	}
+	for _, table := range []string{`a"b`, `x"; DELETE FROM app --`} {
+		for _, input := range inputs {
+			t.Run(table+"/"+input.name, func(t *testing.T) {
+				ctx := t.Context()
+				db := newCallerDB(t)
+				_, err := db.ExecContext(ctx, `CREATE TABLE app (k TEXT); INSERT INTO app VALUES ('keep')`)
+				require.NoError(t, err)
+				loaded := table + input.suffix
+				builder := func() *DBBuilder {
+					return NewBuilder().AddReader(strings.NewReader(input.body), table, input.fileType)
+				}
+
+				require.NoError(t, builder().LoadInto(ctx, db))
+				require.Equal(t, 1, countRows(t, db, "app"), "a table the load does not name must be left alone")
+				// Again, so there is a table of this name to replace.
+				require.NoError(t, builder().LoadInto(ctx, db))
+
+				tx, err := db.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				require.NoError(t, builder().LoadIntoTx(ctx, tx))
+				require.NoError(t, tx.Commit())
+
+				assert.Equal(t, 1, countRows(t, db, "app"), "a table the load does not name must be left alone")
+				assert.ElementsMatch(t, []string{"app", loaded}, listTables(t, db))
+				var rows int
+				require.NoError(t, db.QueryRowContext(ctx, `SELECT COUNT(*) FROM `+quoteIdentifier(loaded)).Scan(&rows))
+				assert.Equal(t, 1, rows, "the last load replaces the ones before it")
+			})
+		}
+	}
+}
+
 func TestLoadInto_IncrementalAcrossCalls(t *testing.T) {
 	dir := t.TempDir()
 	a := writeTempCSV(t, dir, "left.csv", "id,word\n1,hello\n")

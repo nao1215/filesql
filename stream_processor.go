@@ -94,7 +94,7 @@ func (sp *streamProcessor) dropIfReplacing(ctx context.Context, db dbtx, tableNa
 	if !sp.replaceExisting {
 		return nil
 	}
-	if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS "`+tableName+`"`); err != nil {
+	if _, err := db.ExecContext(ctx, `DROP TABLE IF EXISTS `+quoteIdentifier(tableName)); err != nil {
 		return fmt.Errorf("%w: failed to drop existing table %q: %w", ErrDatabaseOperation, tableName, err)
 	}
 	return nil

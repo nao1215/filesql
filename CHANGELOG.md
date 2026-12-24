@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `LoadInto` and `LoadIntoTx` quote the table name in the `DROP TABLE` they replace a table with. `AddReader` keeps the name the caller gives it, and that one statement put it between double quotes without doubling a quote inside it: a name such as `a"b` failed the load with a syntax error, and a name that closed the quote ran the rest of itself as SQL on the caller's database. Such a name now loads as the table it spells. Callers that pass a table name from user input to `AddReader` should upgrade.
+
 ## [0.60.7] - 2026-12-24
 
 ### Fixed
