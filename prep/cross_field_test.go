@@ -1125,6 +1125,9 @@ func TestCrossFieldComparisonsFollowTheField(t *testing.T) {
 		pairs := [][2]string{
 			{"007", "7"}, {"1.0", "1"}, {"0", "-0"}, {"1e3", "1000"},
 			{"abc", "abc"}, {"abc", "abd"}, {"10", "9"}, {"9", "10"},
+			// NaN orders against no number, so a numeric field falls back to
+			// the text of the two cells, as it does for any other non-number.
+			{"NaN", "5"}, {"5", "NaN"}, {"NaN", "NaN"}, {"nan", "NaN"},
 		}
 		for _, pair := range pairs {
 			a, b := pair[0], pair[1]
@@ -1164,6 +1167,25 @@ func TestCrossFieldComparisonsFollowTheField(t *testing.T) {
 		}
 		if !crossFieldHolds(t, &[]intGt{}, "10", "9") {
 			t.Error("gtfield: 10 is greater than 9")
+		}
+	})
+
+	t.Run("a numeric field compares the text of a NaN cell", func(t *testing.T) {
+		t.Parallel()
+		// NaN used to be read as a number that sorts below every other, so
+		// ltfield held for NaN against 5. It is now text like any other cell
+		// that spells no number, and "NaN" sorts after "5".
+		if !crossFieldHolds(t, &[]numGt{}, "NaN", "5") {
+			t.Error("gtfield: the text NaN sorts after the text 5")
+		}
+		if crossFieldHolds(t, &[]numLt{}, "NaN", "5") {
+			t.Error("ltfield: NaN must not be read as a number below 5")
+		}
+		if !crossFieldHolds(t, &[]numEq{}, "NaN", "NaN") {
+			t.Error("eqfield: two cells with the same text are equal")
+		}
+		if crossFieldHolds(t, &[]numEq{}, "nan", "NaN") {
+			t.Error("eqfield: nan and NaN are two different texts")
 		}
 	})
 
