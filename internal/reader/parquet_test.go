@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"math"
@@ -867,5 +868,38 @@ func TestReadParquetDecimalScale(t *testing.T) {
 		_, err := read(file(t, scale))
 		require.ErrorIs(t, err, ErrParsing, "scale %d", scale)
 		assert.Contains(t, err.Error(), "parquet data is damaged", "scale %d", scale)
+	}
+
+	// The older annotation, a converted type with the scale in a field of its
+	// own, is rendered the same way and so is held to the same bound.
+	legacy := func(t *testing.T, scale int32) []byte {
+		t.Helper()
+		data := file(t, 2)
+		n := len(data)
+		footerLen := int(binary.LittleEndian.Uint32(data[n-8 : n-4]))
+		var meta format.FileMetaData
+		require.NoError(t, thrift.Unmarshal(new(thrift.CompactProtocol), data[n-8-footerLen:n-8], &meta))
+		for i := range meta.Schema {
+			if meta.Schema[i].Name == "d" {
+				meta.Schema[i].LogicalType = format.LogicalType{}
+				meta.Schema[i].ConvertedType = thrift.New(deprecated.Decimal)
+				meta.Schema[i].Scale = thrift.New(scale)
+				meta.Schema[i].Precision = thrift.New(int32(9))
+			}
+		}
+		footer, err := thrift.Marshal(new(thrift.CompactProtocol), &meta)
+		require.NoError(t, err)
+		patched := append([]byte(nil), data[:n-8-footerLen]...)
+		patched = append(patched, footer...)
+		patched = binary.LittleEndian.AppendUint32(patched, uint32(len(footer))) //nolint:gosec // a test footer of a few hundred bytes
+		return append(patched, "PAR1"...)
+	}
+	got, err := read(legacy(t, 3))
+	require.NoError(t, err)
+	assert.Equal(t, "0.001", got, "the legacy scale is the one rendered")
+	for _, scale := range []int32{maxDecimalScale + 1, -maxDecimalScale - 1, 100_000_000, math.MinInt32} {
+		_, err := read(legacy(t, scale))
+		require.ErrorIs(t, err, ErrParsing, "legacy scale %d", scale)
+		assert.Contains(t, err.Error(), "parquet data is damaged", "legacy scale %d", scale)
 	}
 }

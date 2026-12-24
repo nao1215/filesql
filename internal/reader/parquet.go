@@ -669,14 +669,25 @@ type parquetColumn struct {
 const maxDecimalScale = 1000
 
 // decimalScalesFit rejects a schema whose DECIMAL column is scaled past
-// maxDecimalScale. It asks the logical type the way columnOfNode does, since
-// that is the scale the values are rendered at.
+// maxDecimalScale. A file can state the scale in two places, and the library
+// builds a decimal column from either: the logical type, and the scale field
+// the older converted type DECIMAL reads. Both are held to the bound, since a
+// column annotated only the older way went unchecked and was rendered at
+// whatever scale its footer named.
 func decimalScalesFit(elements []format.SchemaElement) error {
 	for _, element := range elements {
-		decimal, ok := element.LogicalType.Value.(*format.DecimalType)
-		if ok && (decimal.Scale > maxDecimalScale || decimal.Scale < -maxDecimalScale) {
-			return parseError(nil, "parquet data is damaged: column %q has a decimal scale of %d, and at most %d is read",
-				element.Name, decimal.Scale, maxDecimalScale)
+		scales := make([]int32, 0, 2)
+		if decimal, ok := element.LogicalType.Value.(*format.DecimalType); ok {
+			scales = append(scales, decimal.Scale)
+		}
+		if element.Scale.Valid {
+			scales = append(scales, element.Scale.V)
+		}
+		for _, scale := range scales {
+			if scale > maxDecimalScale || scale < -maxDecimalScale {
+				return parseError(nil, "parquet data is damaged: column %q has a decimal scale of %d, and at most %d is read",
+					element.Name, scale, maxDecimalScale)
+			}
 		}
 	}
 	return nil
