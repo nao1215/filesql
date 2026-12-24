@@ -2,6 +2,7 @@ package filesql_test
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"errors"
@@ -139,6 +140,27 @@ func ExampleDBBuilder_WithMalformedRowPolicy() {
 	fmt.Printf("loaded rows=%d\n", rows)
 	// Output:
 	// loaded rows=2
+}
+
+func ExampleDBBuilder_WithMaxExpandedSize() {
+	var compressed bytes.Buffer
+	zw := gzip.NewWriter(&compressed)
+	if _, err := zw.Write([]byte("id\n" + strings.Repeat("1\n", 1000))); err != nil {
+		log.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		log.Fatal(err)
+	}
+
+	// 2,003 bytes come out of the codec, and the limit is 1,024.
+	_, err := filesql.NewBuilder().
+		AddReader(bytes.NewReader(compressed.Bytes()), "ids", filesql.FileTypeCSV, filesql.WithCompression(filesql.CompressionGZ)).
+		WithMaxExpandedSize(1024).
+		Open(context.Background())
+
+	fmt.Println(errors.Is(err, filesql.ErrInputTooLarge))
+	// Output:
+	// true
 }
 
 func ExampleDBBuilder_WithDialect() {

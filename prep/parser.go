@@ -297,7 +297,7 @@ func padPrep[T preprocessor](build func(int, rune) T, tag string) func(string, b
 		// than answering per value.
 		//
 		// The length counts characters and the limit is in bytes, so the pad
-		// character's width is part of the question: a four-byte character
+		// character's width is part of the question. A four-byte character
 		// reaches the limit at a quarter of the length.
 		if length > maxPaddedLength/utf8.RuneLen(padChar) {
 			return nil, invalidPrepParam(strict, "%s must pad to at most %d bytes, got %q", tag, maxPaddedLength, value)

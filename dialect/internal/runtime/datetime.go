@@ -85,7 +85,7 @@ func addInterval(tm time.Time, n int64, unit string) (time.Time, error) {
 const maxDayShift = maxDateYear * 366
 
 // addDays moves tm by a number of days, refusing a count no date can absorb.
-// time.AddDate takes an int and normalizes whatever it is given: a count that
+// time.AddDate takes an int and normalizes whatever it is given. A count that
 // was narrowed or that overflowed inside it came back as a nearby date, so
 // 2000-01-01 plus MaxInt64 days answered 1999-12-31.
 func addDays(tm time.Time, days int64) (time.Time, error) {
@@ -97,7 +97,7 @@ func addDays(tm time.Time, days int64) (time.Time, error) {
 
 // addClock moves tm by n units of a fixed length that divides a day. The whole
 // days go through addDays and only the rest is a time.Duration, whose int64 of
-// nanoseconds holds about 292 years: 400 years of seconds wrapped, and
+// nanoseconds holds about 292 years. 400 years of seconds wrapped, and
 // 2000-01-01 plus them answered a day in 1815.
 func addClock(tm time.Time, n int64, unit time.Duration) (time.Time, error) {
 	perDay := int64(24 * time.Hour / unit)

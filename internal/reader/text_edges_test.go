@@ -241,7 +241,8 @@ func TestLTSVCountsAndNumbersItsRows(t *testing.T) {
 // every line) and each line built two maps, so 400 KB of short records
 // allocated about a hundred times its size.
 //
-// It is not parallel: it reads the bytes the process allocated around the call.
+// It is not parallel because it reads the bytes the process allocated around
+// the call.
 func TestLTSVReadsWithoutCopiesOfTheInput(t *testing.T) { //nolint:paralleltest // measures process-wide allocation
 	const lines = 100_000
 	body := strings.Repeat("a:1\n", lines)
@@ -260,8 +261,8 @@ func TestLTSVReadsWithoutCopiesOfTheInput(t *testing.T) { //nolint:paralleltest 
 
 	allocated := after.TotalAlloc - before.TotalAlloc
 	t.Logf("%d bytes of input allocated %d bytes", len(body), allocated)
-	// A four-byte record costs a slice header and a string header to hold, which
-	// is where what remains goes: about 24 times the input, against 240 before.
+	// A four-byte record costs a slice header and a string header to hold. That
+	// is what remains, about 24 times the input against 240 before.
 	assert.Less(t, allocated, uint64(32*len(body)))
 }
 
@@ -462,4 +463,33 @@ func TestTSVReturnsTheSourceErrorWhenALineIsCutShort(t *testing.T) {
 		require.ErrorIs(t, err, io.EOF)
 		assert.Equal(t, [][]string{{"id", "name"}, {"1", "a"}}, records)
 	})
+}
+
+// TestLTSVCountsTheCellsItFillsIn pins that the cells filled in for records
+// naming fewer labels than the table has columns are held to the limit.
+func TestLTSVCountsTheCellsItFillsIn(t *testing.T) {
+	t.Parallel()
+
+	// Three records of one label under four columns leave nine cells to fill in.
+	const body = "a:0\tb:0\tc:0\td:0\na:1\na:2\na:3\n"
+
+	_, records, err := readText(t, body, FormatLTSV, Options{MaxExpanded: 9})
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{"0", "0", "0", "0"}, {"1", "", "", ""}, {"2", "", "", ""}, {"3", "", "", ""}}, records)
+
+	_, _, err = readText(t, body, FormatLTSV, Options{MaxExpanded: 8})
+	require.ErrorIs(t, err, ErrTooLarge)
+	require.ErrorIs(t, err, ErrParsing)
+	assert.Contains(t, err.Error(), "past the limit of 8")
+}
+
+// TestMaxExpandedDefaultsBelowOne pins the limit a read uses when the caller
+// names none, or names one that would refuse every input.
+func TestMaxExpandedDefaultsBelowOne(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, int64(DefaultMaxExpanded), maxExpandedOf(Options{}))
+	assert.Equal(t, int64(DefaultMaxExpanded), maxExpandedOf(Options{MaxExpanded: -1}))
+	assert.Equal(t, int64(1), maxExpandedOf(Options{MaxExpanded: 1}))
+	assert.Equal(t, int64(1<<30), int64(DefaultMaxExpanded))
 }

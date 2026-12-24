@@ -208,10 +208,55 @@ type Options struct {
 	ExcelSheetPolicy ExcelSheetPolicy
 	// Rendering says how a value that is not already text is spelled.
 	Rendering Rendering
+	// MaxExpanded is the most one input may grow to past what its own bytes
+	// say. A value below one reads DefaultMaxExpanded.
+	MaxExpanded int64
 	// maxRecord bounds one record, for a format whose records are lines. Zero
 	// reads maxRecordSize; a test lowers it to reach the bound without
 	// producing the whole of it.
 	maxRecord int
+}
+
+// ErrTooLarge is input that grows past the limit a read was given. It is not a
+// kind. The failure is a parse failure like any other the file causes, and this
+// is carried under it so a caller can tell a limit to raise from a file to fix.
+var ErrTooLarge = errors.New("filesql: input is too large")
+
+// DefaultMaxExpanded is how far one input may grow past what its own bytes say
+// when the caller names no limit. Two things make an input larger than it is. A
+// codec does, and the limit is then the bytes that come out of it. A record that
+// names fewer cells than its table has columns does, since the cells it leaves
+// out are filled in, and each of those counts as one byte, which is about what
+// an empty cell takes in the table it is loaded into. Neither costs the file
+// anything, so without a limit a few kilobytes could ask for any amount of
+// memory.
+const DefaultMaxExpanded = 1 << 30
+
+// maxExpandedOf is the limit a read uses, never below one.
+func maxExpandedOf(opts Options) int64 {
+	if opts.MaxExpanded < 1 {
+		return DefaultMaxExpanded
+	}
+	return opts.MaxExpanded
+}
+
+// fillBudget counts the cells a read fills in for records that left them out.
+type fillBudget struct {
+	left, limit int64
+}
+
+func newFillBudget(opts Options) *fillBudget {
+	limit := maxExpandedOf(opts)
+	return &fillBudget{left: limit, limit: limit}
+}
+
+// spend takes cells out of the budget, refusing the record that passes it.
+func (b *fillBudget) spend(cells, rowNum int) error {
+	b.left -= int64(cells)
+	if b.left < 0 {
+		return parseError(ErrTooLarge, "row %d brings the empty cells filled in for short records past the limit of %d", rowNum, b.limit)
+	}
+	return nil
 }
 
 // DefaultChunkSize is how many rows a chunk holds when the caller names no size.

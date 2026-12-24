@@ -100,6 +100,37 @@ func newDecompressor(compression CompressionType, reader io.Reader) (io.Reader, 
 	return decompressed, closeFunc, nil
 }
 
+// boundExpanded holds what a load reads out of a codec to limit bytes, so a
+// stream that decompresses to far more than it holds is refused where it passes
+// the limit. A source with no codec is returned as it is, since a file costs no more
+// than its own size. A limit below one reads the default.
+func boundExpanded(compression CompressionType, source io.Reader, limit int64) io.Reader {
+	if compression == CompressionNone {
+		return source
+	}
+	if limit < 1 {
+		limit = defaultMaxExpandedSize
+	}
+	return &expandedReader{source: source, left: limit, limit: limit}
+}
+
+// expandedReader counts the bytes read out of a codec against a limit.
+type expandedReader struct {
+	source      io.Reader
+	left, limit int64
+}
+
+// Read reads from the codec, and reports ErrInputTooLarge on the read that
+// takes the total past the limit.
+func (r *expandedReader) Read(p []byte) (int, error) {
+	n, err := r.source.Read(p)
+	r.left -= int64(n)
+	if r.left < 0 {
+		return 0, fmt.Errorf("%w: it decompresses to more than the limit of %d bytes, which WithMaxExpandedSize raises", ErrInputTooLarge, r.limit)
+	}
+	return n, err
+}
+
 // newCompressor is NewWriter in the same shape.
 func newCompressor(compression CompressionType, writer io.Writer) (io.Writer, func() error, error) {
 	compressed, closeFunc, err := codec.Codec(compression).NewWriter(writer)

@@ -91,6 +91,7 @@ func readLTSV(src io.Reader, opts Options, emit Emit) (Result, error) {
 	}
 	result := Result{Header: header}
 	rows := newChunker(header, opts, emit)
+	filled := newFillBudget(opts)
 	rowNum := 0
 	// namedAt is the line that last named each column, which is how a label
 	// repeated within one record is told from one named by an earlier record
@@ -157,6 +158,11 @@ func readLTSV(src io.Reader, opts Options, emit Emit) (Result, error) {
 			}
 		}
 
+		// A record naming one label under two thousand costs the file a few bytes
+		// and the table two thousand cells, so the cells filled in are counted.
+		if err := filled.spend(len(header)-len(named), rowNum); err != nil {
+			return Result{}, err
+		}
 		record := make([]string, len(header))
 		for _, n := range named {
 			record[n.column] = n.value
@@ -203,7 +209,7 @@ func QuoteFields(fields []string) string {
 }
 
 // ltsvLine is the tab-separated pairs one line holds. Only the line terminator
-// is removed: TrimSpace took the trailing spaces of the last field with it, so
+// is removed. TrimSpace took the trailing spaces of the last field with it, so
 // a value ending in a space lost it.
 func ltsvLine(line string) string {
 	return strings.TrimRight(line, "\r")

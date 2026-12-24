@@ -2732,3 +2732,131 @@ func TestBuildingNeverFailsAndOpenReportsTheMistake(t *testing.T) {
 		})
 	}
 }
+
+// TestMaxExpandedSizeBoundsWhatACodecYields pins that a compressed source is
+// refused where it decompresses past the limit, whichever format it holds, and
+// that the limit is the builder's to raise. A codec makes bytes out of nothing
+// the file pays for, so 65 KB of gzip could hold gigabytes of rows.
+func TestMaxExpandedSizeBoundsWhatACodecYields(t *testing.T) {
+	t.Parallel()
+
+	gzipped := func(t *testing.T, name string, body []byte) string {
+		t.Helper()
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		_, err := zw.Write(body)
+		require.NoError(t, err)
+		require.NoError(t, zw.Close())
+		path := filepath.Join(t.TempDir(), name)
+		require.NoError(t, os.WriteFile(path, buf.Bytes(), 0o600))
+		return path
+	}
+	open := func(t *testing.T, b *DBBuilder) error {
+		t.Helper()
+		db, err := b.Open(context.Background())
+		if db != nil {
+			require.NoError(t, db.Close())
+		}
+		return err
+	}
+
+	// 2 bytes of header and 1,000 rows of 2 bytes.
+	csvBody := []byte("a\n" + strings.Repeat("1\n", 1000))
+	workbook := filepath.Join(t.TempDir(), "book.xlsx")
+	writeWorkbook(t, workbook, map[string][][]string{"s": {{"a"}, {"1"}}})
+	workbookBody, err := os.ReadFile(workbook) //nolint:gosec // a path this test wrote
+	require.NoError(t, err)
+
+	tests := []struct {
+		name string
+		file string
+		body []byte
+	}{
+		{"CSV", "big.csv.gz", csvBody},
+		{"LTSV", "big.ltsv.gz", []byte(strings.Repeat("a:1\n", 500))},
+		{"JSONL", "big.jsonl.gz", []byte(strings.Repeat("{\"a\":1}\n", 250))},
+		{"XLSX", "big.xlsx.gz", workbookBody},
+		{"Parquet", "big.parquet.gz", append([]byte("PAR1"), make([]byte, 4096)...)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+" past the limit is refused", func(t *testing.T) {
+			t.Parallel()
+
+			path := gzipped(t, tt.file, tt.body)
+			err := open(t, NewBuilder().AddPath(path).WithMaxExpandedSize(int64(len(tt.body))-1))
+			require.ErrorIs(t, err, ErrInputTooLarge)
+			require.ErrorIs(t, err, ErrParsing)
+			assert.Contains(t, err.Error(), "WithMaxExpandedSize")
+		})
+	}
+
+	t.Run("an input of exactly the limit loads", func(t *testing.T) {
+		t.Parallel()
+
+		path := gzipped(t, "fits.csv.gz", csvBody)
+		require.NoError(t, open(t, NewBuilder().AddPath(path).WithMaxExpandedSize(int64(len(csvBody)))))
+	})
+
+	t.Run("a workbook of exactly the limit loads", func(t *testing.T) {
+		t.Parallel()
+
+		path := gzipped(t, "fits.xlsx.gz", workbookBody)
+		require.NoError(t, open(t, NewBuilder().AddPath(path).WithMaxExpandedSize(int64(len(workbookBody)))))
+	})
+
+	t.Run("a reader is held to the limit too", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+		zw := gzip.NewWriter(&buf)
+		_, err := zw.Write(csvBody)
+		require.NoError(t, err)
+		require.NoError(t, zw.Close())
+
+		b := NewBuilder().AddReader(bytes.NewReader(buf.Bytes()), "t", FileTypeCSV, WithCompression(CompressionGZ)).
+			WithMaxExpandedSize(int64(len(csvBody)) - 1)
+		require.ErrorIs(t, open(t, b), ErrInputTooLarge)
+	})
+
+	t.Run("a file with no codec is not counted", func(t *testing.T) {
+		t.Parallel()
+
+		path := filepath.Join(t.TempDir(), "plain.csv")
+		require.NoError(t, os.WriteFile(path, csvBody, 0o600))
+		require.NoError(t, open(t, NewBuilder().AddPath(path).WithMaxExpandedSize(1)))
+	})
+
+	t.Run("a size of zero or less keeps the limit set before it", func(t *testing.T) {
+		t.Parallel()
+
+		path := gzipped(t, "kept.csv.gz", csvBody)
+		b := NewBuilder().AddPath(path).WithMaxExpandedSize(1).WithMaxExpandedSize(0).WithMaxExpandedSize(-1)
+		require.ErrorIs(t, open(t, b), ErrInputTooLarge)
+	})
+
+	t.Run("the default is 1 GiB", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, int64(1<<30), int64(defaultMaxExpandedSize))
+		bounded, ok := boundExpanded(CompressionGZ, strings.NewReader(""), 0).(*expandedReader)
+		require.True(t, ok)
+		assert.Equal(t, int64(1<<30), bounded.limit)
+		assert.Equal(t, int64(1<<30), bounded.left)
+	})
+
+	t.Run("the cells filled in for short rows are held to it", func(t *testing.T) {
+		t.Parallel()
+
+		path := filepath.Join(t.TempDir(), "wide.ltsv")
+		require.NoError(t, os.WriteFile(path, []byte("a:0\tb:0\tc:0\td:0\na:1\na:2\na:3\n"), 0o600))
+		require.NoError(t, open(t, NewBuilder().AddPath(path).WithMaxExpandedSize(9)))
+		err := open(t, NewBuilder().AddPath(path).WithMaxExpandedSize(8))
+		require.ErrorIs(t, err, ErrInputTooLarge)
+		require.ErrorIs(t, err, ErrParsing)
+
+		book := filepath.Join(t.TempDir(), "wide.xlsx")
+		writeWorkbook(t, book, map[string][][]string{"s": {{"a", "b", "c", "d"}, {"1"}, {"2"}, {"3"}}})
+		require.NoError(t, open(t, NewBuilder().AddPath(book).WithMaxExpandedSize(9)))
+		require.ErrorIs(t, open(t, NewBuilder().AddPath(book).WithMaxExpandedSize(8)), ErrInputTooLarge)
+	})
+}

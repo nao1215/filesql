@@ -546,6 +546,7 @@ func (w *Workbook) ReadSheet(name string, opts Options, emit Emit) (Result, erro
 
 	result := Result{Header: header}
 	records := newChunker(header, opts, emit)
+	filled := newFillBudget(opts)
 	for _, sheetRow := range recordRows {
 		row := rows[sheetRow-1]
 		// A workbook stores no cell for a trailing empty one, so a row ending in
@@ -556,6 +557,12 @@ func (w *Workbook) ReadSheet(name string, opts Options, emit Emit) (Result, erro
 		if len(row) > len(header) {
 			return Result{}, parseError(nil, "row %d has %d cells where the header has %d",
 				sheetRow, len(row), len(header))
+		}
+		// A row of one cell under a header of two thousand costs the file a few
+		// bytes and the table two thousand cells, so the cells filled in are
+		// counted.
+		if err := filled.spend(len(header)-len(row), sheetRow); err != nil {
+			return Result{}, err
 		}
 		record := make([]string, len(header))
 		copy(record, row)

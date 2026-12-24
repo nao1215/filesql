@@ -15,8 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Date arithmetic on an amount too large to apply no longer answers a wrong date. Adding 400 years of seconds to 2000-01-01 answered a day in 1815, adding `9223372036854775807` days answered 1999-12-31, and interval terms whose sum passed the 64-bit range left the date unchanged. These now answer the right date when there is one and NULL otherwise, in `DATE_ADD`, `+ INTERVAL`, compound MySQL intervals, `MAKEDATE` and PostgreSQL `date + integer`. GoogleSQL `DATE` and `DATE_FROM_UNIX_DATE` and PostgreSQL `MAKE_DATE` refuse a year outside 1 to 9999, `MAKE_INTERVAL` refuses months or days past the 32 bits PostgreSQL holds them in, and `DATE_BIN` refuses a stride past 292 years.
 - On a 32-bit build, a count or position above the 32-bit range is no longer cut down to its low bits in the dialect functions. `LEFT('abc', 4294967297)` answered `a`, and `REGEXP_REPLACE` with such a position panicked. This covers `LEFT`, `RIGHT`, `SPLIT_PART`, `LOCATE`, `INSTR`, `REGEXP_REPLACE` and the date constructors.
 
+### Added
+
+- `DBBuilder.WithMaxExpandedSize` sets how far one input may grow past its own bytes, and `ErrInputTooLarge` is the error a load returns when an input passes that limit. The error also matches `ErrParsing`.
+
 ### Changed
 
+- A load refuses an input that grows past 1 GiB. A compressed source may decompress to at most 1 GiB, and at most 2^30 empty cells are filled in for XLSX rows and LTSV records that are shorter than their header. Before this there was no limit, so a 65 KB gzip file could expand to gigabytes of rows and an 8 KB workbook could ask for forty million cells. To load a larger input, raise the limit with `builder.WithMaxExpandedSize(8 << 30)`, or pass `math.MaxInt64` to load with no limit as before. A file with no compression is not counted against the limit.
 - Reading LTSV allocates about a tenth of what it did. The input was held three times over and each line built two maps, so 400 KB of short records allocated 96 MB. The same input now allocates 9.5 MB. A record under a wide header no longer looks every column up by name.
 - `prep` reserves at most 64 MiB for its output before writing it. The reservation was rows times columns times twenty bytes, which is about 2.5 GiB for 8,192 rows of 16,384 empty cells.
 

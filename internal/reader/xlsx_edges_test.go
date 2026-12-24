@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"bytes"
 	"encoding/xml"
 	"strconv"
 	"strings"
@@ -162,4 +163,35 @@ func TestReadXLSXCountsItsRecords(t *testing.T) {
 	assert.Len(t, records, 2)
 	assert.Equal(t, 2, result.Total)
 	assert.Equal(t, 2, result.Rows)
+}
+
+// TestReadXLSXCountsTheCellsItFillsIn pins that the cells filled in for rows
+// shorter than the header are held to the limit. A row of one cell under a wide
+// header costs the file a few bytes and the table the header's width, so a
+// small workbook could ask for any number of cells.
+func TestReadXLSXCountsTheCellsItFillsIn(t *testing.T) {
+	t.Parallel()
+
+	// Three rows of one cell under four columns leave nine cells to fill in.
+	data := workbookOf(t, [][]string{{"a", "b", "c", "d"}, {"1"}, {"2"}, {"3"}})
+	read := func(limit int64) ([][]string, error) {
+		var records [][]string
+		_, err := Read(bytes.NewReader(data), FormatXLSX, Options{MaxExpanded: limit}, func(chunk *Chunk) error {
+			records = append(records, chunk.Records...)
+			return nil
+		})
+		return records, err
+	}
+
+	records, err := read(9)
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{"1", "", "", ""}, {"2", "", "", ""}, {"3", "", "", ""}}, records)
+
+	_, err = read(8)
+	require.ErrorIs(t, err, ErrTooLarge)
+	require.ErrorIs(t, err, ErrParsing)
+	assert.Contains(t, err.Error(), "row 4 brings the empty cells filled in for short records past the limit of 8")
+
+	_, err = read(0)
+	require.NoError(t, err, "no limit named reads the default")
 }

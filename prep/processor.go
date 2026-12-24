@@ -669,7 +669,7 @@ func (p *Processor) outputFormat() parser.FileType {
 // estimateOutputSize estimates the output buffer size based on headers and records.
 // This helps reduce buffer reallocations during output generation.
 //
-// The estimate is a guess, so it is held to maxOutputEstimate: past that the
+// The estimate is a guess, so it is held to maxOutputEstimate. Past that the
 // buffer grows with what is written. Rows times columns times twenty bytes
 // reserved many times the size of a wide table of short cells, and the product
 // does not fit an int on a 32-bit build.
