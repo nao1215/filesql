@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/url"
 	"regexp"
@@ -539,7 +540,10 @@ func parseNumber(text string) (number, bool) {
 		}
 	}
 	f, err := strconv.ParseFloat(text, 64)
-	if err != nil {
+	if err != nil || math.IsNaN(f) {
+		// NaN is not a number the comparisons can order: cmp.Compare sorts it
+		// below everything, which let it pass max, lt, lte and ne while gt,
+		// gte, min and eq refused it.
 		return number{}, false
 	}
 	return number{text: text, float: f}, true
