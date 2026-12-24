@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"database/sql/driver"
 	"math"
 	"reflect"
 	"testing"
@@ -454,5 +455,72 @@ func TestIntervalLiteralTakesPostgreSQLsAbbreviations(t *testing.T) {
 				t.Fatalf("%s = %q, want %q", query, got.String, want)
 			}
 		})
+	}
+}
+
+// TestDateArithmeticDoesNotWrap pins date arithmetic on amounts too large for
+// the type that carried them. A time.Duration holds about 292 years, time.AddDate
+// takes an int, and the interval fields were summed unchecked, so each of these
+// used to answer an ordinary-looking date that was wrong: 2000-01-01 plus 400
+// years of seconds was a day in 1815, and plus MaxInt64 days was 1999-12-31.
+func TestDateArithmeticDoesNotWrap(t *testing.T) {
+	t.Parallel()
+
+	const wide = int64(1<<32 + 1)
+	const start = "2000-01-01"
+	tests := []struct {
+		name    string
+		fn      scalarFn
+		args    []driver.Value
+		want    driver.Value
+		wantErr bool
+	}{
+		{"400 years of seconds", fnDateIntervalAdd, []driver.Value{start, int64(146097 * 86400), "second"}, "2400-01-01 00:00:00", false},
+		{"400 years of seconds back", fnDateIntervalAdd, []driver.Value{"2400-01-01", int64(-146097 * 86400), "second"}, "2000-01-01 00:00:00", false},
+		{"400 years of seconds as text", fnIntervalTextAdd, []driver.Value{start, "12622780800 seconds", int64(1)}, "2400-01-01 00:00:00", false},
+		{"400 years of seconds as text, subtracted", fnIntervalTextAdd, []driver.Value{"2400-01-01", "12622780800 seconds", int64(-1)}, "2000-01-01 00:00:00", false},
+		{"month terms that sum past int64", fnIntervalTextAdd, []driver.Value{start, "9223372036854775807 months 9223372036854775807 months 2 months", int64(1)}, nil, false},
+		{"weeks whose days pass int64", fnIntervalTextAdd, []driver.Value{start, "2635249153387078803 weeks", int64(1)}, nil, false},
+		{"MaxInt64 days as text", fnIntervalTextAdd, []driver.Value{start, "9223372036854775807 days", int64(1)}, nil, false},
+		{"YEAR_MONTH whose months pass int64", fnMySQLIntervalCompound, []driver.Value{start, "4611686018427387904-0", "year_month", int64(1)}, nil, false},
+		{"MaxInt64 days", fnDateIntervalAdd, []driver.Value{start, int64(math.MaxInt64), "day"}, nil, false},
+		{"MinInt64 days", fnDateIntervalAdd, []driver.Value{start, int64(math.MinInt64), "day"}, nil, false},
+		{"days past 32 bits", fnDateIntervalAdd, []driver.Value{start, wide, "day"}, nil, false},
+		{"weeks whose days pass int64, by unit", fnDateIntervalAdd, []driver.Value{start, int64(2635249153387078803), "week"}, nil, false},
+		{"MaxInt64 hours", fnDateIntervalAdd, []driver.Value{start, int64(math.MaxInt64), "hour"}, nil, false},
+		{"MAKEDATE with MaxInt64 days", fnMakeDate, []driver.Value{int64(2000), int64(math.MaxInt64)}, nil, false},
+		{"MAKEDATE with days past 32 bits", fnMakeDate, []driver.Value{int64(2000), wide}, nil, false},
+		{"MAKEDATE into the next year", fnMakeDate, []driver.Value{int64(2000), int64(367)}, "2001-01-01", false},
+		{"date + days past 32 bits", fnPostgresDateAdd, []driver.Value{start, wide}, nil, false},
+		{"date + 1e300", fnPostgresDateAdd, []driver.Value{start, 1e300}, nil, false},
+		{"date + 366", fnPostgresDateAdd, []driver.Value{start, int64(366)}, "2001-01-01", false},
+		{"DATE_FROM_UNIX_DATE past 32 bits", fnDateFromUnixDate, []driver.Value{wide}, nil, true},
+		{"DATE_FROM_UNIX_DATE with MaxInt64", fnDateFromUnixDate, []driver.Value{int64(math.MaxInt64)}, nil, true},
+		{"DATE_FROM_UNIX_DATE", fnDateFromUnixDate, []driver.Value{int64(10957)}, "2000-01-01", false},
+		{"DATE with a year past 32 bits", fnGoogleSQLDate, []driver.Value{wide, int64(1), int64(1)}, nil, true},
+		{"MAKE_DATE with a year past 32 bits", fnPostgresMakeDate, []driver.Value{wide, int64(1), int64(1)}, nil, true},
+		{"MAKE_DATE", fnPostgresMakeDate, []driver.Value{int64(9999), int64(12), int64(31)}, "9999-12-31", false},
+		{"MAKE_INTERVAL with 2^30 years", fnPostgresMakeInterval, []driver.Value{int64(1 << 30)}, nil, true},
+		{"MAKE_INTERVAL with MaxInt64 years", fnPostgresMakeInterval, []driver.Value{int64(math.MaxInt64)}, nil, true},
+		{"MAKE_INTERVAL", fnPostgresMakeInterval, []driver.Value{int64(1), int64(2), int64(1), int64(3)}, "1 year 2 mons 10 days", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := tt.fn(tt.args)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("err = %v, wantErr %v (got %#v)", err, tt.wantErr, got)
+			}
+			if got != tt.want {
+				t.Errorf("got %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+
+	if width, err := intervalTextDuration("4611686018427387904 seconds 1 second"); err == nil {
+		t.Errorf("a stride past a time.Duration was accepted as %v", width)
+	}
+	if width, err := intervalTextDuration("1 week 1 day"); err != nil || width != 8*24*time.Hour {
+		t.Errorf("stride = %v, %v, want 192h", width, err)
 	}
 }

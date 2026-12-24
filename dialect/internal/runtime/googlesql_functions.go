@@ -221,7 +221,10 @@ func dateFromFields(args []driver.Value) (*time.Time, error) {
 	if day < 1 || day > 31 {
 		return nil, fmt.Errorf("dialect: DATE: day %d is out of range", day)
 	}
-	tm := time.Date(clampInt(year), time.Month(month), int(day), 0, 0, 0, 0, time.UTC)
+	if year < minDateYear || year > maxDateYear {
+		return nil, fmt.Errorf("dialect: DATE: year %d is out of range", year)
+	}
+	tm := time.Date(int(year), time.Month(month), int(day), 0, 0, 0, 0, time.UTC)
 	if int(tm.Month()) != int(month) || tm.Day() != int(day) {
 		return nil, fmt.Errorf("dialect: DATE: %04d-%02d-%02d is not a date", year, month, day)
 	}
@@ -277,7 +280,11 @@ func fnDateFromUnixDate(args []driver.Value) (driver.Value, error) {
 	if !ok {
 		return nil, nil
 	}
-	return unixEpochDay.AddDate(0, 0, clampInt(n)).Format(layoutDateOnly), nil
+	day, err := addDays(unixEpochDay, n)
+	if err != nil || !withinDateRange(day) {
+		return nil, fmt.Errorf("dialect: DATE_FROM_UNIX_DATE: day %d is outside the range of a date", n)
+	}
+	return day.Format(layoutDateOnly), nil
 }
 
 // fnGoogleSQLLastDay implements LAST_DAY(date[, part]): the last day of the
