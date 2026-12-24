@@ -63,18 +63,14 @@ func clampTime(micros int64) int64 {
 // not limited to 24, so "100:00:00" is six days and four hours.
 func parseMySQLTime(s string) (int64, bool) {
 	s = strings.TrimSpace(s)
-	if s == "" {
-		return 0, false
-	}
 	// A datetime carries its date in front; the TIME is what follows it. The
 	// "T" form is read as well as the space form, which dialects.MySQL does not do -- it
 	// coerces the whole string and answers a number from its digits -- because
-	// an ISO timestamp is what a file this package reads is likely to hold.
-	if _, after, found := strings.Cut(s, " "); found {
-		return parseMySQLTime(after)
-	}
-	if _, after, found := strings.Cut(s, "T"); found {
-		return parseMySQLTime(after)
+	// an ISO timestamp is what a file this package reads is likely to hold. The
+	// last one counts, and it is looked for once: a cell can hold millions.
+	s = strings.TrimSpace(s[strings.LastIndexAny(s, " T")+1:])
+	if s == "" {
+		return 0, false
 	}
 	negative := false
 	if s[0] == '-' || s[0] == '+' {

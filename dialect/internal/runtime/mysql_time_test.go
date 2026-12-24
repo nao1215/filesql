@@ -758,3 +758,49 @@ func TestParseFractionDigitsJudgesTheSeventhDigit(t *testing.T) {
 		}
 	}
 }
+
+// The text in front of a time can be as long as a cell can be, so it has to cost
+// no stack: 8 MiB of it ended the process.
+func TestParseMySQLTimeAfterALongPrefix(t *testing.T) {
+	t.Parallel()
+
+	const tenOClock = 10 * microsPerHour
+	for name, text := range map[string]string{
+		"spaces between words": strings.Repeat("1 ", 4<<20) + "10:00:00",
+		"T between words":      strings.Repeat("1T", 4<<20) + "10:00:00",
+		"T alone":              strings.Repeat("T", 8<<20) + "10:00:00",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := parseMySQLTime(text)
+			if !ok || got != tenOClock {
+				t.Errorf("parseMySQLTime = %d, %v, want %d, true", got, ok, tenOClock)
+			}
+		})
+	}
+}
+
+func TestParseMySQLTimeReadsWhatFollowsTheLastSeparator(t *testing.T) {
+	t.Parallel()
+
+	for text, want := range map[string]struct {
+		micros int64
+		ok     bool
+	}{
+		"2026-01-02 10:00:00":      {10 * microsPerHour, true},
+		"2026-01-02T10:00:00":      {10 * microsPerHour, true},
+		" 2026-01-02 \t 10:00:00 ": {10 * microsPerHour, true},
+		"2026-01-02T\t10:00:00\n":  {10 * microsPerHour, true},
+		"a T 10:00:00":             {10 * microsPerHour, true},
+		"10:00:00T":                {0, false},
+		"10:00:00 T":               {0, false},
+		"T":                        {0, false},
+		" ":                        {0, false},
+		"":                         {0, false},
+	} {
+		got, ok := parseMySQLTime(text)
+		if got != want.micros || ok != want.ok {
+			t.Errorf("parseMySQLTime(%q) = %d, %v, want %d, %v", text, got, ok, want.micros, want.ok)
+		}
+	}
+}

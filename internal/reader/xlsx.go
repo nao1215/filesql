@@ -58,7 +58,12 @@ func OpenWorkbook(src io.Reader) (*Workbook, error) {
 // at string -1 was an index out of range (GO-2026-6452). The workbook is
 // input anyone can hand over, and a malformed one is a file to refuse, not a
 // reason for the program reading it to stop.
-func (w *Workbook) Rows(name string) (rows [][]string, err error) {
+func (w *Workbook) Rows(name string) ([][]string, error) {
+	return w.rows(name, nil)
+}
+
+// rows is Rows, stopping at the first row width refuses when there is one.
+func (w *Workbook) rows(name string, width *sheetWidth) (rows [][]string, err error) {
 	if err := checkSheetRowLimits(w.data, name); err != nil {
 		return nil, parseError(err, "failed to read sheet %s", name)
 	}
@@ -67,7 +72,14 @@ func (w *Workbook) Rows(name string) (rows [][]string, err error) {
 			rows, err = nil, parseError(fmt.Errorf("%v", r), "failed to read sheet %s", name)
 		}
 	}()
-	rows, err = w.file.GetRows(name)
+	if width == nil {
+		rows, err = w.file.GetRows(name)
+	} else {
+		rows, err = rowsWithin(w.file, name, width)
+	}
+	if refused := (*Error)(nil); errors.As(err, &refused) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, parseError(err, "failed to read sheet %s", name)
 	}
@@ -497,7 +509,8 @@ func tableRows(rows [][]string, holdsCells *heldRows) (headerRow int, recordRows
 // names any column -- is reported with Kind KindEmpty, so a caller loading every
 // sheet can pass over it while one loading a single sheet can refuse.
 func (w *Workbook) ReadSheet(name string, opts Options, emit Emit) (Result, error) {
-	rows, err := w.Rows(name)
+	width := &sheetWidth{workbook: w, sheet: name}
+	rows, err := w.rows(name, width)
 	if err != nil {
 		return Result{}, err
 	}
@@ -506,7 +519,10 @@ func (w *Workbook) ReadSheet(name string, opts Options, emit Emit) (Result, erro
 	// and the ones a date format draws into the ISO 8601 the datetime inference
 	// recognizes. Without the second a column of dates is text in whatever shape
 	// the sheet was formatted, and ORDER BY sorts it lexically.
-	rows = w.NormalizeCells(name, rows)
+	rows, err = w.normalizeCells(name, rows, width)
+	if err != nil {
+		return Result{}, err
+	}
 
 	if len(rows) == 0 {
 		return Result{}, emptyError("empty XLSX sheet")
@@ -600,18 +616,45 @@ func readXLSX(src io.Reader, opts Options, emit Emit) (result Result, err error)
 // where the sheet is -- a sheet missing its dates would be worse than a slow
 // one.
 func (w *Workbook) NormalizeCells(sheet string, rows [][]string) [][]string {
+	normalized, err := w.normalizeCells(sheet, rows, nil)
+	if err != nil { // only a width refuses, and there is none
+		return rows
+	}
+	return normalized
+}
+
+// normalizeCells is NormalizeCells, refusing a sheet with a cell outside width
+// when there is one.
+func (w *Workbook) normalizeCells(sheet string, rows [][]string, width *sheetWidth) ([][]string, error) {
 	styles, formats, complete := numberFormatStyleIDs(w.file)
 	// A workbook that formats nothing draws every number as the number it
 	// stores, so there is nothing to rewrite unless a drawing carries the mark
 	// of one that did not fit fifteen digits, or the mark of a boolean, which is
 	// drawn as a word whatever the workbook formats.
 	if complete && !formats && !anyDrawnShort(rows) && !anyDrawnBoolean(rows) {
-		return rows
+		return rows, nil
 	}
 	if len(w.data) == 0 || !complete {
-		return normalizeXLSXDates(w.file, sheet, normalizeXLSXNumbers(w.file, sheet, rows))
+		return normalizeXLSXDates(w.file, sheet, normalizeXLSXNumbers(w.file, sheet, rows)), nil
 	}
 
+	values, ok := w.cellValues(sheet, styles)
+	if !ok {
+		return normalizeXLSXDates(w.file, sheet, normalizeXLSXNumbers(w.file, sheet, rows)), nil
+	}
+	if width != nil {
+		if err := width.admitStored(values); err != nil {
+			return nil, err
+		}
+	}
+	for cell, text := range values {
+		rows = placeCell(rows, cell, text)
+	}
+	return rows, nil
+}
+
+// cellValues is cellValuesFromXML for a sheet of this workbook.
+func (w *Workbook) cellValues(sheet string, styles numberFormatStyles) (map[sheetCell]string, bool) {
 	// A file written on a Mac before 2016 counts from 1904, and reading every
 	// serial against 1900 would put every date in such a file four years and a
 	// day early.
@@ -619,15 +662,7 @@ func (w *Workbook) NormalizeCells(sheet string, rows [][]string) [][]string {
 	if props, err := w.file.GetWorkbookProps(); err == nil && props.Date1904 != nil {
 		date1904 = *props.Date1904
 	}
-
-	values, ok := cellValuesFromXML(w.data, sheet, styles, date1904)
-	if !ok {
-		return normalizeXLSXDates(w.file, sheet, normalizeXLSXNumbers(w.file, sheet, rows))
-	}
-	for cell, text := range values {
-		rows = placeCell(rows, cell, text)
-	}
-	return rows
+	return cellValuesFromXML(w.data, sheet, styles, date1904)
 }
 
 // placeCell writes what a cell loads as into rows, at the row and column the
@@ -642,10 +677,10 @@ func (w *Workbook) NormalizeCells(sheet string, rows [][]string) [][]string {
 // column and vanished in the last. The reach is bounded by what a sheet can
 // hold, so a damaged reference cannot ask for a row of its own digits.
 func placeCell(rows [][]string, cell sheetCell, text string) [][]string {
-	r, c := cell.row-1, cell.col-1
-	if r < 0 || c < 0 || cell.row > excelize.TotalRows || cell.col > excelize.MaxColumns {
+	if !cell.onASheet() {
 		return rows
 	}
+	r, c := cell.row-1, cell.col-1
 	for len(rows) <= r {
 		rows = append(rows, nil)
 	}
