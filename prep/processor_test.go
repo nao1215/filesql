@@ -3593,3 +3593,19 @@ func TestARefusalCarriesTheSentinelALoadAnswersWith(t *testing.T) {
 		})
 	}
 }
+
+// TestEstimateOutputSizeIsHeldToABudget pins that the buffer reserved before the
+// output is written does not grow with rows times columns without end. The
+// estimate is twenty bytes a field, so a sheet of empty cells reserved many
+// times its own size, and on a 32-bit build the product wrapped to a negative
+// number that bytes.Buffer.Grow refuses with a panic.
+func TestEstimateOutputSizeIsHeldToABudget(t *testing.T) {
+	t.Parallel()
+
+	p := new(Processor)
+	small := p.estimateOutputSize(make([]string, 3), make([][]string, 10))
+	assert.Equal(t, 3*20+10*(3*20+2), small, "a small table keeps its estimate")
+
+	got := p.estimateOutputSize(make([]string, 16384), make([][]string, 8192))
+	assert.Equal(t, maxOutputEstimate, got)
+}
