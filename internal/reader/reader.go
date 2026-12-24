@@ -227,7 +227,8 @@ var ErrTooLarge = errors.New("filesql: input is too large")
 // codec does, and the limit is then the bytes that come out of it. A record that
 // names fewer cells than its table has columns does, since the cells it leaves
 // out are filled in, and each of those counts as one byte, which is about what
-// an empty cell takes in the table it is loaded into. Neither costs the file
+// an empty cell takes in the table it is loaded into. In a workbook the empty
+// cells in front of the last one a row stores count too. Neither costs the file
 // anything, so without a limit a few kilobytes could ask for any amount of
 // memory.
 const DefaultMaxExpanded = 1 << 30
