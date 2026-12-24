@@ -864,13 +864,27 @@ func regexpOccurrence(args []driver.Value, subject, pattern, matchType, name str
 	if err != nil {
 		return nil, false, err
 	}
-	start := len(string(runes[:pos-1]))
+	start := runeByteOffset(subject, pos-1)
 	matches := re.FindAllStringIndex(subject[start:], clampInt(occurrence))
 	if int64(len(matches)) < occurrence {
 		return nil, false, nil
 	}
 	found := matches[occurrence-1]
 	return []int{start + found[0], start + found[1]}, true, nil
+}
+
+// runeByteOffset is the byte offset in s at which its n-th character starts,
+// counting from zero, or len(s) when s has no more than n characters. A byte
+// that is not UTF-8 counts as one character of one byte, as it does in []rune(s).
+// Measuring the offset on the runes written back as a string counted three
+// bytes for such a byte, which put the offset past the end of s.
+func runeByteOffset(s string, n int64) int {
+	offset := 0
+	for ; n > 0 && offset < len(s); n-- {
+		_, size := utf8.DecodeRuneInString(s[offset:])
+		offset += size
+	}
+	return offset
 }
 
 // compileMySQLRegexp compiles a pattern under dialects.MySQL's rules, which fold case

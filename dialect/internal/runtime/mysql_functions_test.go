@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"database/sql/driver"
 	"fmt"
 	"math"
 	"strings"
@@ -1073,4 +1074,43 @@ func TestMySQLExportSetAndRegexpInstrBounds(t *testing.T) {
 		{"SELECT REGEXP_INSTR('a', 'a', 1, NULL)", wantNull},
 		{"SELECT REGEXP_INSTR('a', 'a', 1, 1)", "1"},
 	})
+}
+
+// TestMySQLRegexpPositionCountsBytesOfTheSubjectItself pins that the position
+// argument is turned into a byte offset of the subject as it is stored. The
+// offset was measured on the subject re-encoded from runes, where a byte that is
+// not UTF-8 takes three bytes in place of one, so the search started too far in
+// and, with a short subject, sliced past its end.
+func TestMySQLRegexpPositionCountsBytesOfTheSubjectItself(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		fn   scalarFn
+		args []driver.Value
+		want driver.Value
+	}{
+		{"REGEXP_SUBSTR after one stray byte", fnMySQLRegexpSubstr, []driver.Value{"\xffabc", "a", int64(2)}, "a"},
+		{"REGEXP_SUBSTR at the end of stray bytes", fnMySQLRegexpSubstr, []driver.Value{"\xff\xff", "x", int64(3)}, nil},
+		{"REGEXP_INSTR after one stray byte", fnMySQLRegexpInstr, []driver.Value{"\xffabc", "a", int64(2)}, int64(2)},
+		{"REGEXP_INSTR after two stray bytes", fnMySQLRegexpInstr, []driver.Value{"\xff\xffb", "b", int64(3)}, int64(3)},
+		{"REGEXP_SUBSTR after a multibyte character", fnMySQLRegexpSubstr, []driver.Value{"éab", "a", int64(2)}, "a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("panicked: %v", r)
+				}
+			}()
+			got, err := tt.fn(tt.args)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got %#v, want %#v", got, tt.want)
+			}
+		})
+	}
 }
