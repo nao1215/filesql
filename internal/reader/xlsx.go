@@ -560,8 +560,10 @@ func (w *Workbook) ReadSheet(name string, opts Options, emit Emit) (Result, erro
 		}
 		// A row of one cell under a header of two thousand costs the file a few
 		// bytes and the table two thousand cells, so the cells filled in are
-		// counted.
-		if err := filled.spend(len(header)-len(row), sheetRow); err != nil {
+		// counted. The cells in front of the one a row stores are filled in
+		// before the row gets here, so every empty cell counts, whichever side
+		// of the stored one it is on.
+		if err := filled.spend(len(header)-heldCells(row), sheetRow); err != nil {
 			return Result{}, err
 		}
 		record := make([]string, len(header))
@@ -579,6 +581,17 @@ func (w *Workbook) ReadSheet(name string, opts Options, emit Emit) (Result, erro
 	result.Rows = records.rows
 	result.Types = records.types()
 	return result, nil
+}
+
+// heldCells is how many cells of a row hold anything.
+func heldCells(row []string) int {
+	held := 0
+	for _, cell := range row {
+		if cell != "" {
+			held++
+		}
+	}
+	return held
 }
 
 // readXLSX reads the first sheet the policy admits, which is the one table a

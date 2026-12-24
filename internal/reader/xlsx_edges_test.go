@@ -194,4 +194,13 @@ func TestReadXLSXCountsTheCellsItFillsIn(t *testing.T) {
 
 	_, err = read(0)
 	require.NoError(t, err, "no limit named reads the default")
+
+	// A row storing only its last cell arrives at the header's width, with the
+	// cells in front of it already filled in. Those count the same.
+	data = workbookOf(t, [][]string{{"a", "b", "c", "d"}, {"", "", "", "1"}, {"", "", "", "2"}, {"", "", "", "3"}})
+	records, err = read(9)
+	require.NoError(t, err)
+	assert.Equal(t, [][]string{{"", "", "", "1"}, {"", "", "", "2"}, {"", "", "", "3"}}, records)
+	_, err = read(8)
+	require.ErrorIs(t, err, ErrTooLarge)
 }
