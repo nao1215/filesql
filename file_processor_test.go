@@ -229,6 +229,44 @@ func TestCollectFilesFromDirectory_DoesNotDescendIntoALinkedSubdirectory(t *test
 	assert.Equal(t, "top.csv", filepath.Base(collected[0]))
 }
 
+// TestCollectFilesFromDirectory_PassesOverALinkedFile pins that a link found
+// inside a directory is not loaded. The caller named the directory and not what
+// its links point at, and an in-place save would write to the file a link
+// names, which can lie anywhere.
+func TestCollectFilesFromDirectory_PassesOverALinkedFile(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	outside := filepath.Join(root, "outside.csv")
+	require.NoError(t, os.WriteFile(outside, []byte("id\n1\n"), 0o600))
+
+	scan := filepath.Join(root, "scan")
+	require.NoError(t, os.Mkdir(scan, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(scan, "top.csv"), []byte("id\n9\n"), 0o600))
+	link := filepath.Join(scan, "link.csv")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("this process cannot create a symlink here: %v", err)
+	}
+
+	collected, err := newFileProcessor().collectFilesFromPaths([]string{scan})
+	require.NoError(t, err)
+	require.Len(t, collected, 1)
+	assert.Equal(t, "top.csv", filepath.Base(collected[0]))
+
+	// The same link is loaded when the caller names it.
+	collected, err = newFileProcessor().collectFilesFromPaths([]string{link})
+	require.NoError(t, err)
+	require.Len(t, collected, 1)
+	assert.Equal(t, "link.csv", filepath.Base(collected[0]))
+
+	// A link to something that is not a file is passed over too, where it used
+	// to end the load.
+	require.NoError(t, os.Symlink(filepath.Join(root, "gone.csv"), filepath.Join(scan, "dangling.csv")))
+	collected, err = newFileProcessor().collectFilesFromPaths([]string{scan})
+	require.NoError(t, err)
+	assert.Len(t, collected, 1)
+}
+
 // TestCollectFilesFromPaths_TerminatesOnALinkToItsOwnAncestor is the failure a
 // fix that resolves links too eagerly introduces: a link whose target contains
 // it must end the walk rather than run forever.

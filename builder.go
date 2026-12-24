@@ -175,6 +175,10 @@ func (b *DBBuilder) changed() *DBBuilder {
 //   - Compressed: AddPath("data.tsv.gz")
 //   - Directory: AddPath("/data/") // loads every file it holds this package reads
 //
+// A symbolic link found inside a directory is not loaded, so a directory
+// brings in only the files it holds itself. A link passed to AddPath by name is
+// followed, whether it names a file or a directory.
+//
 // Returns self for chaining.
 func (b *DBBuilder) AddPath(path string) *DBBuilder {
 	b.paths = append(b.paths, path)
