@@ -351,10 +351,17 @@ func fnPostgresMakeInterval(args []driver.Value) (driver.Value, error) {
 		}
 		fields[i] = n
 	}
-	years, months, weeks, days := int(fields[0]), int(fields[1]), int(fields[2]), int(fields[3])
+	// PostgreSQL holds the months and the days of an interval in 32 bits each
+	// and raises past them. The two were folded in an int, where years times
+	// twelve wrapped: MaxInt64 years printed as 00:00:00.
+	monthsField := math.Trunc(fields[0])*12 + math.Trunc(fields[1])
+	daysField := math.Trunc(fields[2])*7 + math.Trunc(fields[3])
+	if math.IsNaN(monthsField) || math.IsNaN(daysField) ||
+		math.Abs(monthsField) > math.MaxInt32 || math.Abs(daysField) > math.MaxInt32 {
+		return nil, errors.New("dialect: MAKE_INTERVAL: the interval is out of range")
+	}
+	months, days := int(monthsField), int(daysField)
 	seconds := fields[4]*3600 + fields[5]*60 + fields[6]
-	months += years * 12
-	days += weeks * 7
 	// The clock is held as microseconds, so a seconds field whose product does
 	// not fit is refused rather than converted: int64(float64) is
 	// implementation-defined outside the range and answered MinInt64 here,
@@ -510,7 +517,15 @@ func fnPostgresDateAdd(args []driver.Value) (driver.Value, error) {
 	if !ok {
 		return nil, nil
 	}
+	// A count past any date is NULL, as it is for an interval. Converted to an
+	// int it wrapped or saturated, and the answer was a date near the start.
+	if math.IsNaN(days) || math.Abs(days) > maxDayShift {
+		return nil, nil
+	}
 	moved := tm.AddDate(0, 0, int(days))
+	if !withinDateRange(moved) {
+		return nil, nil
+	}
 	// A fractional day is hours, which is what dialects.PostgreSQL answers for a
 	// timestamp plus a non-integer count; the whole part is already in AddDate.
 	if frac := days - math.Trunc(days); frac != 0 {
@@ -1152,7 +1167,10 @@ func fnPostgresMakeDate(args []driver.Value) (driver.Value, error) {
 	if day < 1 || day > 31 {
 		return nil, fmt.Errorf("dialect: MAKE_DATE: day %d is out of range", day)
 	}
-	tm := time.Date(clampInt(year), time.Month(month), int(day), 0, 0, 0, 0, time.UTC)
+	if year < minDateYear || year > maxDateYear {
+		return nil, fmt.Errorf("dialect: MAKE_DATE: year %d is out of range", year)
+	}
+	tm := time.Date(int(year), time.Month(month), int(day), 0, 0, 0, 0, time.UTC)
 	if int(tm.Month()) != int(month) || tm.Day() != int(day) {
 		return nil, fmt.Errorf("dialect: MAKE_DATE: %04d-%02d-%02d is not a date", year, month, day)
 	}
@@ -1262,15 +1280,23 @@ func intervalTextDuration(text string) (time.Duration, error) {
 		unitDay:    24 * time.Hour,
 		unitWeek:   7 * 24 * time.Hour,
 	}
-	total := time.Duration(0)
+	total := int64(0)
 	for _, term := range terms {
 		unit, ok := scale[term.unit]
 		if !ok {
 			return 0, fmt.Errorf("dialect: DATE_BIN: %q is not a stride of a fixed length", text)
 		}
-		total += time.Duration(term.amount) * unit
+		// A stride past what a time.Duration holds is refused: wrapped, a
+		// stride of 146 years and a second came out as one second.
+		n, fits := mulNoOverflow(term.amount, int64(unit))
+		if fits {
+			total, fits = addNoOverflow(total, n)
+		}
+		if !fits {
+			return 0, fmt.Errorf("dialect: DATE_BIN: the stride %q is out of range", text)
+		}
 	}
-	return total, nil
+	return time.Duration(total), nil
 }
 
 // --- counting NULLs ---

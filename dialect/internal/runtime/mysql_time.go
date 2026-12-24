@@ -282,10 +282,16 @@ func fnMySQLIntervalCompound(args []driver.Value) (driver.Value, error) {
 			return nil, nil //nolint:nilerr // dialects.MySQL answers NULL for a value it cannot read
 		}
 		switch field {
-		case unitYear:
-			months += n * 12
-		case unitMonth:
-			months += n
+		case unitYear, unitMonth:
+			// The product and the sum are checked: a year count that wrapped
+			// to zero months left the date where it was.
+			n, fits := mulNoOverflow(n, monthsPerUnit[field])
+			if !fits {
+				return nil, nil
+			}
+			if months, fits = addNoOverflow(months, n); !fits {
+				return nil, nil
+			}
 		default:
 			if tm, err = addInterval(tm, sign*n, field); err != nil {
 				if errors.Is(err, errDateOutOfRange) {
@@ -890,8 +896,8 @@ func fnMakeDate(args []driver.Value) (driver.Value, error) {
 	if day < 1 || year < 0 || year > maxYear {
 		return nil, nil
 	}
-	tm := time.Date(int(expandTwoDigitYear(year)), time.January, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, int(day-1))
-	if tm.Year() > maxYear {
+	tm, err := addDays(time.Date(int(expandTwoDigitYear(year)), time.January, 1, 0, 0, 0, 0, time.UTC), day-1)
+	if err != nil || tm.Year() > maxYear {
 		return nil, nil
 	}
 	return tm.Format(layoutDateOnly), nil

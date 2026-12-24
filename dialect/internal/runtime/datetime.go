@@ -58,22 +58,63 @@ func addInterval(tm time.Time, n int64, unit string) (time.Time, error) {
 	case unitMonth:
 		return addMonthsChecked(tm, n, 1)
 	case unitWeek:
-		return tm.AddDate(0, 0, clampInt(n*daysPerWeek)), nil
+		days, ok := mulNoOverflow(n, daysPerWeek)
+		if !ok {
+			return time.Time{}, errDateOutOfRange
+		}
+		return addDays(tm, days)
 	case unitDay:
-		return tm.AddDate(0, 0, clampInt(n)), nil
+		return addDays(tm, n)
 	case unitHour:
-		return tm.Add(time.Duration(n) * time.Hour), nil
+		return addClock(tm, n, time.Hour)
 	case unitMinute:
-		return tm.Add(time.Duration(n) * time.Minute), nil
+		return addClock(tm, n, time.Minute)
 	case unitSecond:
-		return tm.Add(time.Duration(n) * time.Second), nil
+		return addClock(tm, n, time.Second)
 	case unitMillisecond:
-		return tm.Add(time.Duration(n) * time.Millisecond), nil
+		return addClock(tm, n, time.Millisecond)
 	case unitMicrosecond:
-		return tm.Add(time.Duration(n) * time.Microsecond), nil
+		return addClock(tm, n, time.Microsecond)
 	default:
 		return time.Time{}, fmt.Errorf("%w: unsupported interval unit %q", sqlerr.ErrUnsupportedSyntax, unit)
 	}
+}
+
+// maxDayShift is more days than lie between the first and the last date this
+// package writes, so a move of more than that many has no date to land on.
+const maxDayShift = (maxDateYear - minDateYear + 1) * 366
+
+// addDays moves tm by a number of days, refusing a count no date can absorb.
+// time.AddDate takes an int and normalizes whatever it is given: a count that
+// was narrowed or that overflowed inside it came back as a nearby date, so
+// 2000-01-01 plus MaxInt64 days answered 1999-12-31.
+func addDays(tm time.Time, days int64) (time.Time, error) {
+	if days > maxDayShift || days < -maxDayShift {
+		return time.Time{}, errDateOutOfRange
+	}
+	return tm.AddDate(0, 0, int(days)), nil
+}
+
+// addClock moves tm by n units of a fixed length that divides a day. The whole
+// days go through addDays and only the rest is a time.Duration, whose int64 of
+// nanoseconds holds about 292 years: 400 years of seconds wrapped, and
+// 2000-01-01 plus them answered a day in 1815.
+func addClock(tm time.Time, n int64, unit time.Duration) (time.Time, error) {
+	perDay := int64(24 * time.Hour / unit)
+	moved, err := addDays(tm, n/perDay)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return moved.Add(time.Duration(n%perDay) * unit), nil
+}
+
+// addNoOverflow adds two int64 values, reporting whether the sum fits.
+func addNoOverflow(a, b int64) (int64, bool) {
+	sum := a + b
+	if (b > 0 && sum < a) || (b < 0 && sum > a) {
+		return 0, false
+	}
+	return sum, true
 }
 
 // addMonthsChecked adds n periods of perPeriod months each, refusing an amount
@@ -295,24 +336,24 @@ var monthsPerUnit = map[string]int64{
 // intervalTotals folds an interval's terms into the three fields PostgreSQL
 // holds one in. A week is seven days, which is how PostgreSQL stores it.
 func intervalTotals(terms []intervalTerm) (months, days, micros int64, err error) {
+	// Every product and every sum is checked. The sums were not, so three terms
+	// of months that wrapped to zero left the date where it was.
 	for _, term := range terms {
+		total, perUnit := &micros, microsPerUnit[term.unit]
 		switch {
 		case monthsPerUnit[term.unit] != 0:
-			n, ok := mulNoOverflow(term.amount, monthsPerUnit[term.unit])
-			if !ok {
-				return 0, 0, 0, errDateOutOfRange
-			}
-			months += n
+			total, perUnit = &months, monthsPerUnit[term.unit]
 		case term.unit == unitWeek:
-			days += term.amount * daysPerWeek
+			total, perUnit = &days, daysPerWeek
 		case term.unit == unitDay:
-			days += term.amount
-		default:
-			n, ok := mulNoOverflow(term.amount, microsPerUnit[term.unit])
-			if !ok {
-				return 0, 0, 0, errDateOutOfRange
-			}
-			micros += n
+			total, perUnit = &days, 1
+		}
+		n, ok := mulNoOverflow(term.amount, perUnit)
+		if !ok {
+			return 0, 0, 0, errDateOutOfRange
+		}
+		if *total, ok = addNoOverflow(*total, n); !ok {
+			return 0, 0, 0, errDateOutOfRange
 		}
 	}
 	return months, days, micros, nil
@@ -390,8 +431,17 @@ func fnIntervalTextAdd(args []driver.Value) (driver.Value, error) {
 			return nil, nil //nolint:nilerr // an amount past any date is NULL
 		}
 	}
-	tm = tm.AddDate(0, 0, int(sign*days))
-	tm = tm.Add(time.Duration(sign*micros) * time.Microsecond)
+	// MinInt64 has no negation, and a sign other than one or minus one is not
+	// one the rewrite writes.
+	if days == math.MinInt64 || micros == math.MinInt64 || (sign != 1 && sign != -1) {
+		return nil, nil
+	}
+	if tm, err = addDays(tm, sign*days); err != nil {
+		return nil, nil //nolint:nilerr // an amount past any date is NULL
+	}
+	if tm, err = addClock(tm, sign*micros, time.Microsecond); err != nil {
+		return nil, nil //nolint:nilerr // an amount past any date is NULL
+	}
 	if !withinDateRange(tm) {
 		return nil, nil
 	}
