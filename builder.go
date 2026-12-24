@@ -248,6 +248,32 @@ func (b *DBBuilder) SetDefaultChunkSize(size int) *DBBuilder {
 	return b.changed()
 }
 
+// WithMaxExpandedSize sets how far one input may grow past what its own bytes
+// say before the load refuses it with ErrInputTooLarge. The default is 1 GiB.
+//
+// Two things make an input larger than it is, and the limit applies to each. A
+// compressed source may decompress to at most this many bytes. And an XLSX row
+// or LTSV record that names fewer cells than its table has columns has the rest
+// filled in, and at most this many cells are filled in for one table, each
+// counted as one byte. Neither costs the file anything. 65 KB of gzip can hold
+// gigabytes, and 8 KB of workbook can ask for forty million cells.
+//
+// Raise the limit to load an input that is larger than it for good reason, and
+// pass math.MaxInt64 to load without one. A size of zero or less is ignored and
+// the current limit is kept.
+//
+// Example:
+//
+//	builder.AddPath("events.csv.gz").WithMaxExpandedSize(8 << 30) // 8 GiB
+//
+// Returns self for chaining.
+func (b *DBBuilder) WithMaxExpandedSize(bytes int64) *DBBuilder {
+	if bytes > 0 {
+		b.streamProcessor.maxExpanded = bytes
+	}
+	return b.changed()
+}
+
 // WithMalformedRowPolicy sets how a CSV/TSV record whose field count differs
 // from the header is handled during import.
 //

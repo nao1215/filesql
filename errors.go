@@ -79,6 +79,13 @@ var (
 	// ErrParsing indicates a file parsing operation failed.
 	ErrParsing = reader.ErrParsing
 
+	// ErrInputTooLarge is returned when an input grows past the limit a load
+	// holds it to. A compressed source that decompresses to more than the limit
+	// does, and so do records that leave out more cells than the limit holds for
+	// the load to fill in. The error also matches ErrParsing. See
+	// DBBuilder.WithMaxExpandedSize.
+	ErrInputTooLarge = reader.ErrTooLarge
+
 	// ErrACH indicates an ACH file operation failed.
 	ErrACH = errors.New("filesql: ACH operation failed")
 
@@ -117,3 +124,7 @@ func (e *ParseError) Error() string { return e.Source + ": " + e.Err.Error() }
 // the sentinel the message used to spell out and errors.As still reaches the
 // cause.
 func (e *ParseError) Unwrap() []error { return []error{ErrParsing, e.Err} }
+
+// defaultMaxExpandedSize is how far one input may grow past its own bytes when
+// WithMaxExpandedSize names no limit.
+const defaultMaxExpandedSize = reader.DefaultMaxExpanded

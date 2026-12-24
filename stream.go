@@ -60,7 +60,11 @@ func newStreamingParser(fileType FileType, compression CompressionType, tableNam
 // CompressionNone returns the reader unchanged with a no-op close function,
 // following the convention that the close function is never nil.
 func (p *streamingParser) createDecompressedReader(source io.Reader) (io.Reader, func() error, error) {
-	return newDecompressor(p.compression, source)
+	decompressed, closeFunc, err := newDecompressor(p.compression, source)
+	if err != nil {
+		return nil, nil, err
+	}
+	return boundExpanded(p.compression, decompressed, p.maxExpanded), closeFunc, nil
 }
 
 // ProcessInChunks reads the input in chunks, handing each to processor, and
@@ -107,6 +111,7 @@ func (p *streamingParser) readOptions() reader.Options {
 		Reconcile:        p.reconcile(),
 		Unlabeled:        p.unlabeled(),
 		ExcelSheetPolicy: p.excelSheetPolicy.internal(),
+		MaxExpanded:      p.maxExpanded,
 		// A load spells its values for the column they are stored in, so SQLite's
 		// affinity converts each one back to what the file holds.
 		Rendering: reader.RenderSQLite,

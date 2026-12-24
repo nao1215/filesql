@@ -40,6 +40,9 @@ type streamProcessor struct {
 	// excelSheetPolicy controls which sheets of a workbook are loaded. The zero
 	// value is ExcelSheetPolicyAll.
 	excelSheetPolicy ExcelSheetPolicy
+	// maxExpanded is how far one input may grow past its own bytes. Zero reads
+	// defaultMaxExpandedSize.
+	maxExpanded int64
 	// skipped records what MalformedRowSkip discarded, per table, so a caller
 	// can report it. Loads run one file at a time here, but a builder can hold
 	// several, so the mutex covers a future that runs them together.
@@ -448,7 +451,11 @@ func (sp *streamProcessor) streamFileToDatabase(ctx context.Context, tx *sql.Tx,
 		fileType:    baseFileType,
 		compression: CompressionNone, // already unwrapped above
 		reopen: func() (io.Reader, func() error, error) {
-			return openDecompressed(filePath)
+			again, closeAgain, err := openDecompressed(filePath)
+			if err != nil {
+				return nil, nil, err
+			}
+			return boundExpanded(detectCompressionType(filePath), again, sp.maxExpanded), closeAgain, nil
 		},
 	}
 	return sp.streamReaderToDatabase(ctx, tx, readerInput)
@@ -537,6 +544,7 @@ func (sp *streamProcessor) streamReaderToDatabase(ctx context.Context, tx *sql.T
 			return err
 		}
 		defer closeQuietly(closeCodec)
+		source = boundExpanded(input.compression, source, sp.maxExpanded)
 		return sp.streamWorkbookToDatabase(ctx, tx, source, input.tableName, input.tableName)
 	}
 
@@ -558,6 +566,7 @@ func (sp *streamProcessor) streamReaderToDatabase(ctx context.Context, tx *sql.T
 		parser := newStreamingParser(input.fileType, input.compression, input.tableName, sp.chunkSize)
 		parser.malformedRowPolicy = sp.malformedRowPolicy
 		parser.excelSheetPolicy = sp.excelSheetPolicy
+		parser.maxExpanded = sp.maxExpanded
 		return parser
 	}
 	parser := newParser()
@@ -1115,13 +1124,14 @@ func cellValue(cell string, types columnInfoList, i int) any {
 
 // createDecompressedReader creates a reader that handles compression
 func (sp *streamProcessor) createDecompressedReader(file *os.File, filePath string) (io.Reader, func() error, error) {
-	reader, cleanup, err := newDecompressor(detectCompressionType(filePath), file)
+	compression := detectCompressionType(filePath)
+	reader, cleanup, err := newDecompressor(compression, file)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	// Return reader with cleanup that doesn't close the file (caller handles that)
-	return reader, cleanup, nil
+	return boundExpanded(compression, reader, sp.maxExpanded), cleanup, nil
 }
 
 // streamXLSXFileToDatabase handles XLSX files by creating separate tables for each sheet
@@ -1209,7 +1219,7 @@ func workbookLabel(label string) string {
 // inserted, and reading it again is handing out the same chunks.
 func (sp *streamProcessor) streamXLSXSheetToDatabase(ctx context.Context, tx *sql.Tx, workbook *reader.Workbook, sheetName, tableName, filePath string) error {
 	var chunks []*reader.Chunk
-	read, err := workbook.ReadSheet(sheetName, reader.Options{ChunkSize: sp.chunkSize}, func(chunk *reader.Chunk) error {
+	read, err := workbook.ReadSheet(sheetName, reader.Options{ChunkSize: sp.chunkSize, MaxExpanded: sp.maxExpanded}, func(chunk *reader.Chunk) error {
 		chunks = append(chunks, chunk)
 		return nil
 	})

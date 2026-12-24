@@ -283,7 +283,7 @@ func fnMySQLIntervalCompound(args []driver.Value) (driver.Value, error) {
 		}
 		switch field {
 		case unitYear, unitMonth:
-			// The product and the sum are checked: a year count that wrapped
+			// The product and the sum are checked. A year count that wrapped
 			// to zero months left the date where it was.
 			n, fits := mulNoOverflow(n, monthsPerUnit[field])
 			if !fits {

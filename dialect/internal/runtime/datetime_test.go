@@ -461,7 +461,7 @@ func TestIntervalLiteralTakesPostgreSQLsAbbreviations(t *testing.T) {
 // TestDateArithmeticDoesNotWrap pins date arithmetic on amounts too large for
 // the type that carried them. A time.Duration holds about 292 years, time.AddDate
 // takes an int, and the interval fields were summed unchecked, so each of these
-// used to answer an ordinary-looking date that was wrong: 2000-01-01 plus 400
+// used to answer an ordinary-looking date that was wrong. 2000-01-01 plus 400
 // years of seconds was a day in 1815, and plus MaxInt64 days was 1999-12-31.
 func TestDateArithmeticDoesNotWrap(t *testing.T) {
 	t.Parallel()

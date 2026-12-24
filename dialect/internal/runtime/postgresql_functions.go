@@ -353,7 +353,7 @@ func fnPostgresMakeInterval(args []driver.Value) (driver.Value, error) {
 	}
 	// PostgreSQL holds the months and the days of an interval in 32 bits each
 	// and raises past them. The two were folded in an int, where years times
-	// twelve wrapped: MaxInt64 years printed as 00:00:00.
+	// twelve wrapped, so MaxInt64 years printed as 00:00:00.
 	monthsField := math.Trunc(fields[0])*12 + math.Trunc(fields[1])
 	daysField := math.Trunc(fields[2])*7 + math.Trunc(fields[3])
 	// Written as what fits, so a NaN is refused with everything else that does not.
@@ -1287,7 +1287,7 @@ func intervalTextDuration(text string) (time.Duration, error) {
 		if !ok {
 			return 0, fmt.Errorf("dialect: DATE_BIN: %q is not a stride of a fixed length", text)
 		}
-		// A stride past what a time.Duration holds is refused: wrapped, a
+		// A stride past what a time.Duration holds is refused. Wrapped, a
 		// stride of 146 years and a second came out as one second.
 		n, fits := mulNoOverflow(term.amount, int64(unit))
 		if fits {

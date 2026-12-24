@@ -670,7 +670,7 @@ const maxDecimalScale = 1000
 
 // decimalScalesFit rejects a schema whose DECIMAL column is scaled past
 // maxDecimalScale. A file can state the scale in two places, and the library
-// builds a decimal column from either: the logical type, and the scale field
+// builds a decimal column from either, the logical type or the scale field
 // the older converted type DECIMAL reads. A column annotated only the older
 // way went unchecked and was rendered at whatever scale its footer named.
 func decimalScalesFit(elements []format.SchemaElement) error {

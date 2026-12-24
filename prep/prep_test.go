@@ -1211,7 +1211,7 @@ func TestLtrimAndRtrimAgreeWithUnicodeIsSpace(t *testing.T) {
 // one byte for each character added, so a pad of four-byte characters outgrew
 // it and the builder copied the value as it grew.
 //
-// It is not parallel: it counts the allocations of the whole process.
+// It is not parallel because it counts the allocations of the whole process.
 func TestPadReservesTheBytesOfItsPadCharacter(t *testing.T) { //nolint:paralleltest // counts process-wide allocations
 	for name, p := range map[string]preprocessor{
 		"pad_left":  newPadLeftPreprocessor(400, '😀'),

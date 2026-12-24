@@ -3740,7 +3740,7 @@ func TestFormatMySQLTimeScaledSignsOnlyANegativeSpan(t *testing.T) {
 
 // TestWideCountsAndPositionsAreNotWrapped pins that a count or a position past
 // the range of a 32-bit int is read as the large number it is. Converting it to
-// int wrapped it on a 32-bit build, so 4294967297 was read as 1: LEFT kept one
+// int wrapped it on a 32-bit build, so 4294967297 was read as 1. LEFT kept one
 // character, LOCATE searched from the start, and REGEXP_REPLACE passed its own
 // range check and then sliced with the unwrapped value, which panics.
 func TestWideCountsAndPositionsAreNotWrapped(t *testing.T) {
@@ -3866,8 +3866,8 @@ func TestPadCountsItsResultInBytes(t *testing.T) {
 // once. A one-character result used to decode the whole pad string into runes,
 // and a long result held four bytes for every character on the way.
 //
-// It is not parallel: it reads the bytes the process allocated around a call,
-// and the parallel tests wait until it returns.
+// It is not parallel because it reads the bytes the process allocated around
+// a call, and the parallel tests wait until it returns.
 func TestPadBuildsOnlyTheFillerItKeeps(t *testing.T) { //nolint:paralleltest // measures process-wide allocation
 	allocated := func(args []driver.Value, left bool) uint64 {
 		t.Helper()
