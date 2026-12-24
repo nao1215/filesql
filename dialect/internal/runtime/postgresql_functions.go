@@ -356,8 +356,8 @@ func fnPostgresMakeInterval(args []driver.Value) (driver.Value, error) {
 	// twelve wrapped: MaxInt64 years printed as 00:00:00.
 	monthsField := math.Trunc(fields[0])*12 + math.Trunc(fields[1])
 	daysField := math.Trunc(fields[2])*7 + math.Trunc(fields[3])
-	if math.IsNaN(monthsField) || math.IsNaN(daysField) ||
-		math.Abs(monthsField) > math.MaxInt32 || math.Abs(daysField) > math.MaxInt32 {
+	// Written as what fits, so a NaN is refused with everything else that does not.
+	if !(math.Abs(monthsField) <= math.MaxInt32 && math.Abs(daysField) <= math.MaxInt32) {
 		return nil, errors.New("dialect: MAKE_INTERVAL: the interval is out of range")
 	}
 	months, days := int(monthsField), int(daysField)
@@ -519,7 +519,7 @@ func fnPostgresDateAdd(args []driver.Value) (driver.Value, error) {
 	}
 	// A count past any date is NULL, as it is for an interval. Converted to an
 	// int it wrapped or saturated, and the answer was a date near the start.
-	if math.IsNaN(days) || math.Abs(days) > maxDayShift {
+	if !(math.Abs(days) <= maxDayShift) {
 		return nil, nil
 	}
 	moved := tm.AddDate(0, 0, int(days))

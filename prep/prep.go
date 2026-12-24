@@ -601,7 +601,7 @@ func (p *padLeftPreprocessor) Process(value string) string {
 	}
 	padCount := p.length - runeCount
 	var result strings.Builder
-	result.Grow(len(value) + padCount*padRuneLen(p.padChar))
+	result.Grow(len(value) + padCount*utf8.RuneLen(p.padChar))
 	for range padCount {
 		result.WriteRune(p.padChar)
 	}
@@ -633,7 +633,7 @@ func (p *padRightPreprocessor) Process(value string) string {
 	}
 	padCount := p.length - runeCount
 	var result strings.Builder
-	result.Grow(len(value) + padCount*padRuneLen(p.padChar))
+	result.Grow(len(value) + padCount*utf8.RuneLen(p.padChar))
 	result.WriteString(value)
 	for range padCount {
 		result.WriteRune(p.padChar)

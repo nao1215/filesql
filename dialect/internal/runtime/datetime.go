@@ -82,7 +82,7 @@ func addInterval(tm time.Time, n int64, unit string) (time.Time, error) {
 
 // maxDayShift is more days than lie between the first and the last date this
 // package writes, so a move of more than that many has no date to land on.
-const maxDayShift = (maxDateYear - minDateYear + 1) * 366
+const maxDayShift = maxDateYear * 366
 
 // addDays moves tm by a number of days, refusing a count no date can absorb.
 // time.AddDate takes an int and normalizes whatever it is given: a count that
@@ -110,8 +110,9 @@ func addClock(tm time.Time, n int64, unit time.Duration) (time.Time, error) {
 
 // addNoOverflow adds two int64 values, reporting whether the sum fits.
 func addNoOverflow(a, b int64) (int64, bool) {
+	// The sum moves up exactly when b is positive, unless it wrapped.
 	sum := a + b
-	if (b > 0 && sum < a) || (b < 0 && sum > a) {
+	if (sum > a) != (b > 0) {
 		return 0, false
 	}
 	return sum, true
@@ -431,9 +432,10 @@ func fnIntervalTextAdd(args []driver.Value) (driver.Value, error) {
 			return nil, nil //nolint:nilerr // an amount past any date is NULL
 		}
 	}
-	// MinInt64 has no negation, and a sign other than one or minus one is not
-	// one the rewrite writes.
-	if days == math.MinInt64 || micros == math.MinInt64 || (sign != 1 && sign != -1) {
+	// A sign other than one or minus one is not one the rewrite writes. With
+	// those two, negating MinInt64 gives MinInt64 back, which is past any date
+	// and refused below like every other amount that large.
+	if sign != 1 && sign != -1 {
 		return nil, nil
 	}
 	if tm, err = addDays(tm, sign*days); err != nil {
