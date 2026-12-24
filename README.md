@@ -1,7 +1,7 @@
 # filesql
 
 <!-- ALL-CONTRIBUTORS-BADGE:START - Do not remove or modify this section -->
-[![All Contributors](https://img.shields.io/badge/all_contributors-6-orange.svg?style=flat-square)](#contributors-)
+[![All Contributors](https://img.shields.io/badge/all_contributors-7-orange.svg?style=flat-square)](#contributors-)
 <!-- ALL-CONTRIBUTORS-BADGE:END -->
 [![MultiPlatformUnitTest](https://github.com/nao1215/filesql/actions/workflows/unit_test.yml/badge.svg)](https://github.com/nao1215/filesql/actions/workflows/unit_test.yml)
 ![Coverage](https://raw.githubusercontent.com/nao1215/octocovs-central-repo/main/badges/nao1215/filesql/coverage.svg)
@@ -395,6 +395,7 @@ Thanks goes to these wonderful people ([emoji key](https://allcontributors.org/d
       <td align="center" valign="top" width="14.28%"><a href="https://ashannon.us/"><img src="https://avatars.githubusercontent.com/u/120951?v=4?s=75" width="75px;" alt="Adam Shannon"/><br /><sub><b>Adam Shannon</b></sub></a><br /><a href="#ideas-adamdecaf" title="Ideas, Planning, & Feedback">🤔</a> <a href="#financial-adamdecaf" title="Financial">💵</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://github.com/draarivpatel-ui"><img src="https://avatars.githubusercontent.com/u/287273626?v=4?s=75" width="75px;" alt="Aariv Patel"/><br /><sub><b>Aariv Patel</b></sub></a><br /><a href="https://github.com/nao1215/filesql/commits?author=draarivpatel-ui" title="Code">💻</a></td>
       <td align="center" valign="top" width="14.28%"><a href="https://lateralvoid.com/"><img src="https://avatars.githubusercontent.com/u/78994175?v=4?s=75" width="75px;" alt="Mohammed Shafi A"/><br /><sub><b>Mohammed Shafi A</b></sub></a><br /><a href="https://github.com/nao1215/filesql/commits?author=Branson404" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/iefken"><img src="https://avatars.githubusercontent.com/u/27020088?v=4?s=75" width="75px;" alt="Iefken"/><br /><sub><b>Iefken</b></sub></a><br /><a href="https://github.com/nao1215/filesql/issues?q=author%3Aiefken" title="Bug reports">🐛</a> <a href="https://github.com/nao1215/filesql/commits?author=iefken" title="Code">💻</a></td>
     </tr>
   </tbody>
 </table>
