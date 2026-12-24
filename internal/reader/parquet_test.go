@@ -872,7 +872,7 @@ func TestReadParquetDecimalScale(t *testing.T) {
 
 	// The older annotation, a converted type with the scale in a field of its
 	// own, is rendered the same way and so is held to the same bound.
-	legacy := func(t *testing.T, scale int32) []byte {
+	legacy := func(t *testing.T, scale int32, decimal bool) []byte {
 		t.Helper()
 		data := file(t, 2)
 		n := len(data)
@@ -882,7 +882,10 @@ func TestReadParquetDecimalScale(t *testing.T) {
 		for i := range meta.Schema {
 			if meta.Schema[i].Name == "d" {
 				meta.Schema[i].LogicalType = format.LogicalType{}
-				meta.Schema[i].ConvertedType = thrift.New(deprecated.Decimal)
+				meta.Schema[i].ConvertedType = format.SchemaElement{}.ConvertedType
+				if decimal {
+					meta.Schema[i].ConvertedType = thrift.New(deprecated.Decimal)
+				}
 				meta.Schema[i].Scale = thrift.New(scale)
 				meta.Schema[i].Precision = thrift.New(int32(9))
 			}
@@ -894,11 +897,15 @@ func TestReadParquetDecimalScale(t *testing.T) {
 		patched = binary.LittleEndian.AppendUint32(patched, uint32(len(footer))) //nolint:gosec // a test footer of a few hundred bytes
 		return append(patched, "PAR1"...)
 	}
-	got, err := read(legacy(t, 3))
+	got, err := read(legacy(t, 3, true))
 	require.NoError(t, err)
 	assert.Equal(t, "0.001", got, "the legacy scale is the one rendered")
+	// A scale on a column that is no decimal is a number nothing reads.
+	got, err = read(legacy(t, maxDecimalScale+1, false))
+	require.NoError(t, err)
+	assert.Equal(t, "1", got)
 	for _, scale := range []int32{maxDecimalScale + 1, -maxDecimalScale - 1, 100_000_000, math.MinInt32} {
-		_, err := read(legacy(t, scale))
+		_, err := read(legacy(t, scale, true))
 		require.ErrorIs(t, err, ErrParsing, "legacy scale %d", scale)
 		assert.Contains(t, err.Error(), "parquet data is damaged", "legacy scale %d", scale)
 	}

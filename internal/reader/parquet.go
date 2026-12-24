@@ -671,26 +671,30 @@ const maxDecimalScale = 1000
 // decimalScalesFit rejects a schema whose DECIMAL column is scaled past
 // maxDecimalScale. A file can state the scale in two places, and the library
 // builds a decimal column from either: the logical type, and the scale field
-// the older converted type DECIMAL reads. Both are held to the bound, since a
-// column annotated only the older way went unchecked and was rendered at
-// whatever scale its footer named.
+// the older converted type DECIMAL reads. A column annotated only the older
+// way went unchecked and was rendered at whatever scale its footer named.
 func decimalScalesFit(elements []format.SchemaElement) error {
 	for _, element := range elements {
-		scales := make([]int32, 0, 2)
-		if decimal, ok := element.LogicalType.Value.(*format.DecimalType); ok {
-			scales = append(scales, decimal.Scale)
-		}
-		if element.Scale.Valid {
-			scales = append(scales, element.Scale.V)
-		}
-		for _, scale := range scales {
-			if scale > maxDecimalScale || scale < -maxDecimalScale {
-				return parseError(nil, "parquet data is damaged: column %q has a decimal scale of %d, and at most %d is read",
-					element.Name, scale, maxDecimalScale)
-			}
+		scale, scaled := decimalScaleOf(element)
+		if scaled && (scale > maxDecimalScale || scale < -maxDecimalScale) {
+			return parseError(nil, "parquet data is damaged: column %q has a decimal scale of %d, and at most %d is read",
+				element.Name, scale, maxDecimalScale)
 		}
 	}
 	return nil
+}
+
+// decimalScaleOf is the scale a column's values are rendered at, and whether it
+// is a decimal at all. The logical type wins when both annotations are there,
+// and a scale field on a column that is no decimal is a number nothing reads.
+func decimalScaleOf(element format.SchemaElement) (int32, bool) {
+	if decimal, ok := element.LogicalType.Value.(*format.DecimalType); ok {
+		return decimal.Scale, true
+	}
+	if element.ConvertedType.Valid && element.ConvertedType.V == deprecated.Decimal {
+		return element.Scale.V, true
+	}
+	return 0, false
 }
 
 // parquetLeafAnnotationsFit rejects a schema whose leaf carries a logical type
