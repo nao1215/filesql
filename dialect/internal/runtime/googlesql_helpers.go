@@ -677,7 +677,7 @@ func fnMySQLFormat(args []driver.Value) (driver.Value, error) {
 	// lost the last digits of anything past 2^53, so FORMAT on a large id column
 	// printed a number one or two away from the one stored.
 	if n, isInt := args[0].(int64); isInt {
-		return formatGrouped(strconv.FormatInt(n, 10), int(d)), nil
+		return formatGrouped(strconv.FormatInt(n, 10), clampInt(d)), nil
 	}
 	x, ok1 := mysqlNumericArgument(args[0])
 	if !ok1 {
@@ -686,7 +686,7 @@ func fnMySQLFormat(args []driver.Value) (driver.Value, error) {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return nil, nil
 	}
-	text := mysqlFormatDecimal(x, int(d))
+	text := mysqlFormatDecimal(x, clampInt(d))
 	sign := ""
 	if strings.HasPrefix(text, "-") {
 		sign, text = "-", text[1:]

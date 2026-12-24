@@ -171,7 +171,7 @@ func fnSplitPart(args []driver.Value) (driver.Value, error) {
 		return "", nil
 	}
 	parts := strings.Split(s, delim)
-	idx := int(n)
+	idx := clampInt(n)
 	if idx < 0 {
 		idx = len(parts) + idx + 1
 	}
@@ -281,7 +281,7 @@ func leftRight(args []driver.Value, left bool) (driver.Value, error) {
 	if !ok {
 		return nil, nil
 	}
-	count := int(n)
+	count := clampInt(n)
 	if count < 0 {
 		count = len([]rune(s)) + count
 	}
@@ -295,7 +295,7 @@ func mysqlLeftRight(args []driver.Value, left bool) (driver.Value, error) {
 	if !ok {
 		return nil, nil
 	}
-	return takeRunes(s, int(n), left), nil
+	return takeRunes(s, clampInt(n), left), nil
 }
 
 // googlesqlLeftRight implements LEFT/RIGHT with dialects.GoogleSQL's rule for a negative
@@ -309,7 +309,7 @@ func googlesqlLeftRight(args []driver.Value, left bool) (driver.Value, error) {
 	if n < 0 {
 		return nil, fmt.Errorf("dialect: LEFT/RIGHT length must not be negative, got %d", n)
 	}
-	return takeRunes(s, int(n), left), nil
+	return takeRunes(s, clampInt(n), left), nil
 }
 
 // leftRightArgs coerces the shared (string, count) arguments of LEFT and RIGHT.
@@ -440,7 +440,7 @@ func fnMySQLRegexpReplace(args []driver.Value) (driver.Value, error) {
 		return nil, err
 	}
 	runes := []rune(src)
-	if pos < 1 || int(pos) > len(runes)+1 {
+	if pos < 1 || pos > int64(len(runes))+1 {
 		return nil, fmt.Errorf("dialect: REGEXP_REPLACE position %d is out of bounds", pos)
 	}
 	re, err := compileRegexp(pattern)
@@ -454,7 +454,7 @@ func fnMySQLRegexpReplace(args []driver.Value) (driver.Value, error) {
 	}
 	// A negative occurrence is not a form dialects.MySQL documents; it answers the first
 	// match there, so the count below starts at one for anything under it.
-	wanted := int(occurrence)
+	wanted := clampInt(occurrence)
 	if wanted < 1 {
 		wanted = 1
 	}
