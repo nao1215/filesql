@@ -242,3 +242,55 @@ func TestReadSheetCountsHiddenHeaderCells(t *testing.T) {
 	require.Equal(t, []string{"a", "2026"}, result.Header)
 	require.Equal(t, [][]string{{"1", "x"}}, records)
 }
+
+func TestSheetCellOnASheet(t *testing.T) {
+	t.Parallel()
+	for cell, want := range map[sheetCell]bool{
+		{1, 1}: true,
+		{excelize.TotalRows, excelize.MaxColumns}: true,
+		{0, 1}:                       false,
+		{1, 0}:                       false,
+		{excelize.TotalRows + 1, 1}:  false,
+		{1, excelize.MaxColumns + 1}: false,
+	} {
+		require.Equal(t, want, cell.onASheet(), "%+v", cell)
+	}
+}
+
+// There is no workbook here, so a pass over the stored cells would panic.
+func TestSheetWidthAdmitReadsStoredCellsOnlyForAWiderRow(t *testing.T) {
+	t.Parallel()
+	width := &sheetWidth{header: 1, columns: 2}
+	require.NoError(t, width.admit(2, 1))
+	require.NoError(t, width.admit(3, 2))
+
+	width.stored = true
+	require.ErrorContains(t, width.admit(4, 3), "row 4 has 3 cells where the header has 2")
+}
+
+func TestSheetWidthAdmitStoredNamesTheFirstRowTooWide(t *testing.T) {
+	t.Parallel()
+	// The order of a map varies, and the answer must not.
+	for range 100 {
+		width := &sheetWidth{header: 1, columns: 2}
+		err := width.admitStored(map[sheetCell]string{{5, 9}: "", {4, 3}: "", {4, 5}: "", {4, 4}: "", {3, 2}: ""})
+		require.ErrorContains(t, err, "row 4 has 5 cells where the header has 2")
+	}
+}
+
+func TestSheetWidthCount(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		width           sheetWidth
+		cells           map[sheetCell]string
+		header, columns int
+	}{
+		"no header yet":           {sheetWidth{}, map[sheetCell]string{{2, 3}: ""}, 2, 3},
+		"a cell above the header": {sheetWidth{header: 3, columns: 4}, map[sheetCell]string{{2, 1}: ""}, 2, 1},
+		"a cell in the header":    {sheetWidth{header: 3, columns: 4}, map[sheetCell]string{{3, 1}: ""}, 3, 4},
+		"a cell past the header":  {sheetWidth{header: 3, columns: 4}, map[sheetCell]string{{3, 6}: ""}, 3, 6},
+	} {
+		require.NoError(t, tt.width.count(tt.cells), name)
+		require.Equal(t, []int{tt.header, tt.columns}, []int{tt.width.header, tt.width.columns}, name)
+	}
+}
