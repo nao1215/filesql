@@ -94,6 +94,9 @@ type sheetWidth struct {
 	header   int // the sheet's own number of the header row, 0 before one is found
 	columns  int
 	stored   bool // the cells the library did not draw are counted in columns
+	// filled, when set, counts the empty cells the library puts in front of the
+	// ones a row stores.
+	filled *fillBudget
 }
 
 // admit refuses a row reaching past the header. The first row it is given is the
@@ -176,6 +179,13 @@ func rowsWithin(file *excelize.File, sheet string, width *sheetWidth) ([][]strin
 		}
 		if err := width.admit(number, len(row)); err != nil {
 			return nil, errors.Join(err, sheetRows.Close())
+		}
+		// The library fills in the cells in front of the one a row stores, and
+		// the row is kept from here on, so those are counted before it is.
+		if width.filled != nil {
+			if err := width.filled.spend(len(row)-heldCells(row), number); err != nil {
+				return nil, errors.Join(err, sheetRows.Close())
+			}
 		}
 		for len(rows) < number-1 {
 			rows = append(rows, nil)

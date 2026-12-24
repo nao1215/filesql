@@ -509,7 +509,8 @@ func tableRows(rows [][]string, holdsCells *heldRows) (headerRow int, recordRows
 // names any column -- is reported with Kind KindEmpty, so a caller loading every
 // sheet can pass over it while one loading a single sheet can refuse.
 func (w *Workbook) ReadSheet(name string, opts Options, emit Emit) (Result, error) {
-	width := &sheetWidth{workbook: w, sheet: name}
+	filled := newFillBudget(opts)
+	width := &sheetWidth{workbook: w, sheet: name, filled: filled}
 	rows, err := w.rows(name, width)
 	if err != nil {
 		return Result{}, err
@@ -546,7 +547,6 @@ func (w *Workbook) ReadSheet(name string, opts Options, emit Emit) (Result, erro
 
 	result := Result{Header: header}
 	records := newChunker(header, opts, emit)
-	filled := newFillBudget(opts)
 	for _, sheetRow := range recordRows {
 		row := rows[sheetRow-1]
 		// A workbook stores no cell for a trailing empty one, so a row ending in
@@ -560,10 +560,9 @@ func (w *Workbook) ReadSheet(name string, opts Options, emit Emit) (Result, erro
 		}
 		// A row of one cell under a header of two thousand costs the file a few
 		// bytes and the table two thousand cells, so the cells filled in are
-		// counted. The cells in front of the one a row stores are filled in
-		// before the row gets here, so every empty cell counts, whichever side
-		// of the stored one it is on.
-		if err := filled.spend(len(header)-heldCells(row), sheetRow); err != nil {
+		// counted. The cells in front of the one a row stores were counted when
+		// the row was read, so what is left is the cells after its last one.
+		if err := filled.spend(len(header)-len(row), sheetRow); err != nil {
 			return Result{}, err
 		}
 		record := make([]string, len(header))
