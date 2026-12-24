@@ -258,6 +258,9 @@ func (b *DBBuilder) SetDefaultChunkSize(size int) *DBBuilder {
 // counted as one byte. Neither costs the file anything. 65 KB of gzip can hold
 // gigabytes, and 8 KB of workbook can ask for forty million cells.
 //
+// The limit covers the load. ExcelSheetsInFile and the read an in-place save
+// does of the file it is about to replace decompress a workbook with no limit.
+//
 // Raise the limit to load an input that is larger than it for good reason, and
 // pass math.MaxInt64 to load without one. A size of zero or less is ignored and
 // the current limit is kept.
