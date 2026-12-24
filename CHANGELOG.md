@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A Parquet DECIMAL column annotated only with the older converted type is held to the scale bound 0.60.7 added. That bound read the logical type alone, and the older annotation keeps its scale in a separate footer field, so a 254-byte file with a scale of one hundred million still produced a cell of 100 MB. Such a file is now refused with `ErrParsing` ("parquet data is damaged").
+- MySQL `REGEXP_SUBSTR` and `REGEXP_INSTR` with a position no longer panic or miss a match on a subject holding a byte that is not UTF-8. The position was turned into a byte offset on a re-encoded copy of the subject, where such a byte takes three bytes in place of one, so the search began too far in and, on a short subject, past its end.
+- `LPAD` and `RPAD` hold their result to the one-gigabyte string limit in bytes. The length argument counts characters and was the only thing checked, so a pad of four-byte characters built a result four times past the limit, and the filler was built in a form that took several times the result's size on the way. The `pad_left` and `pad_right` tags of `prep` had the same gap and now take the width of the pad character into account.
+- Date arithmetic on an amount too large to apply no longer answers a wrong date. Adding 400 years of seconds to 2000-01-01 answered a day in 1815, adding `9223372036854775807` days answered 1999-12-31, and interval terms whose sum passed the 64-bit range left the date unchanged. These now answer the right date when there is one and NULL otherwise, in `DATE_ADD`, `+ INTERVAL`, compound MySQL intervals, `MAKEDATE` and PostgreSQL `date + integer`. GoogleSQL `DATE` and `DATE_FROM_UNIX_DATE` and PostgreSQL `MAKE_DATE` refuse a year outside 1 to 9999, `MAKE_INTERVAL` refuses months or days past the 32 bits PostgreSQL holds them in, and `DATE_BIN` refuses a stride past 292 years.
+- On a 32-bit build, a count or position above the 32-bit range is no longer cut down to its low bits in the dialect functions. `LEFT('abc', 4294967297)` answered `a`, and `REGEXP_REPLACE` with such a position panicked. This covers `LEFT`, `RIGHT`, `SPLIT_PART`, `LOCATE`, `INSTR`, `REGEXP_REPLACE` and the date constructors.
+
+### Changed
+
+- Reading LTSV allocates about a tenth of what it did. The input was held three times over and each line built two maps, so 400 KB of short records allocated 96 MB. The same input now allocates 9.5 MB. A record under a wide header no longer looks every column up by name.
+- `prep` reserves at most 64 MiB for its output before writing it. The reservation was rows times columns times twenty bytes, which is about 2.5 GiB for 8,192 rows of 16,384 empty cells.
+
 ## [0.60.8] - 2026-12-24
 
 ### Fixed

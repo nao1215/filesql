@@ -898,7 +898,7 @@ func fnMakeDate(args []driver.Value) (driver.Value, error) {
 	}
 	tm, err := addDays(time.Date(int(expandTwoDigitYear(year)), time.January, 1, 0, 0, 0, 0, time.UTC), day-1)
 	if err != nil || tm.Year() > maxYear {
-		return nil, nil
+		return nil, nil //nolint:nilerr // a day past any date is NULL, as MySQL answers
 	}
 	return tm.Format(layoutDateOnly), nil
 }
