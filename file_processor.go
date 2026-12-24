@@ -127,7 +127,7 @@ func (fp *fileProcessor) collectFilesFromDirectory(dirPath string, processedFile
 	// root is resolved before the walk, and what is found under it is reported back
 	// under the name the caller gave: that is the path an in-place save writes
 	// to and the one an error message names. Links found inside the walk are
-	// still not followed, which is what keeps a cycle from running forever.
+	// not followed, which is also what keeps a cycle from running forever.
 	walkRoot := dirPath
 	if resolved, resolveErr := filepath.EvalSymlinks(dirPath); resolveErr == nil {
 		walkRoot = resolved
@@ -142,19 +142,14 @@ func (fp *fileProcessor) collectFilesFromDirectory(dirPath string, processedFile
 			return nil
 		}
 
-		// The walk entry carries the kind of file it is, read from the
-		// directory rather than from a stat of its own, so the check costs
-		// nothing for every entry that is not a link. A link says only that it
-		// is one, and what it resolves to is what a load opens, so that is the
-		// one kind worth a stat -- which is also what keeps a link to a regular
-		// file loading.
+		// A link found inside the directory is passed over. The caller named
+		// the directory and not what its links point at, and loading one would
+		// read a file outside the directory and, with an in-place save, write
+		// to it. A link the caller names themselves is still followed, whether
+		// it is the directory or a file handed to AddPath.
 		mode := d.Type()
 		if mode&os.ModeSymlink != 0 {
-			info, statErr := os.Stat(filePath)
-			if statErr != nil {
-				return fmt.Errorf("%w: failed to stat %s: %w", ErrIOOperation, filePath, statErr)
-			}
-			mode = info.Mode()
+			return nil
 		}
 		if err := refuseIrregularSource(filePath, mode); err != nil {
 			return err
