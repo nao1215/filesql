@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.60.8] - 2026-12-24
+
 ### Fixed
 
-- `LoadInto` and `LoadIntoTx` quote the table name in the `DROP TABLE` they replace a table with. `AddReader` keeps the name the caller gives it, and that one statement put it between double quotes without doubling a quote inside it: a name such as `a"b` failed the load with a syntax error, and a name that closed the quote ran the rest of itself as SQL on the caller's database. Such a name now loads as the table it spells. Callers that pass a table name from user input to `AddReader` should upgrade.
+- `LoadInto` and `LoadIntoTx` quote the table name in the `DROP TABLE` they replace a table with. `AddReader` keeps the name the caller gives it, and that one statement put it between double quotes without doubling a quote inside it. A name such as `a"b` failed the load with a syntax error, and a name that closed the quote ran the rest of itself as SQL on the caller's database. Such a name now loads as the table it spells. Callers that pass a table name from user input to `AddReader` should upgrade. Reported and fixed by @iefken (GHSA-j42m-v559-6pqc).
 
 ## [0.60.7] - 2026-12-24
 
@@ -2561,6 +2563,7 @@ For users upgrading from v0.3.x:
 - Multi-language documentation (7 languages)
 - Standard database/sql interface implementation
 
+[0.60.8]: https://github.com/nao1215/filesql/compare/v0.60.7...v0.60.8
 [0.60.7]: https://github.com/nao1215/filesql/compare/v0.60.6...v0.60.7
 [0.60.6]: https://github.com/nao1215/filesql/compare/v0.60.5...v0.60.6
 [0.60.5]: https://github.com/nao1215/filesql/compare/v0.60.4...v0.60.5
