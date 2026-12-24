@@ -13,12 +13,13 @@ import (
 // labels the records carry; the set has to be built while reading, and the
 // order has to be remembered rather than recovered from the set afterwards.
 type labelOrder struct {
-	seen  map[string]bool
+	// index is the column each label names, keyed by the folded label.
+	index map[string]int
 	order []string
 }
 
 func newLabelOrder() *labelOrder {
-	return &labelOrder{seen: make(map[string]bool)}
+	return &labelOrder{index: make(map[string]int)}
 }
 
 // add records a label, ignoring one already seen. Two labels differing only in
@@ -29,10 +30,10 @@ func newLabelOrder() *labelOrder {
 // is the one that named the column first.
 func (l *labelOrder) add(name string) {
 	folded := LTSVLabelKey(name)
-	if l.seen[folded] {
+	if _, known := l.index[folded]; known {
 		return
 	}
-	l.seen[folded] = true
+	l.index[folded] = len(l.order)
 	l.order = append(l.order, name)
 }
 
@@ -47,21 +48,32 @@ func readLTSV(src io.Reader, opts Options, emit Emit) (Result, error) {
 	// is still read whole -- the columns are whatever labels the records carry
 	// -- but a single record is bounded the way a delimited record and a JSONL
 	// line are.
+	//
+	// The input is held once. It was held as bytes, as a string of them and as a
+	// slice of every line, which for short records is four times the bytes again.
 	bounded := newLineBoundedReader(NormalizeLineEndings(src, FormatLTSV), recordLimitOf(opts))
-	content, err := io.ReadAll(bounded)
-	if err != nil {
+	var held strings.Builder
+	if _, err := io.Copy(&held, bounded); err != nil {
 		if errors.Is(err, ErrRecordTooLong) {
 			return Result{}, err
 		}
 		return Result{}, parseError(err, "failed to read LTSV")
 	}
-	lines := strings.Split(string(content), "\n")
+	content := held.String()
 
 	// First pass: collect the labels in the order they first appear. A map would
 	// lose the order, and the column order is the file's to decide.
 	labels := newLabelOrder()
-	for _, line := range lines {
-		for pair := range ltsvPairs(line) {
+	//
+	// Both passes cut the lines and the pairs off the front of what is left. An
+	// iterator over each line allocated per line, which for short records came
+	// to more than the records themselves.
+	for rest, more := content, true; more; {
+		var line string
+		line, rest, more = strings.Cut(rest, "\n")
+		for pairs, morePairs := ltsvLine(line), true; morePairs; {
+			var pair string
+			pair, pairs, morePairs = strings.Cut(pairs, "\t")
 			if key, _, ok := ltsvPair(pair); ok {
 				labels.add(key)
 			}
@@ -80,14 +92,23 @@ func readLTSV(src io.Reader, opts Options, emit Emit) (Result, error) {
 	result := Result{Header: header}
 	rows := newChunker(header, opts, emit)
 	rowNum := 0
-	for _, line := range lines {
-		values := make(map[string]string)
-		// Labels are compared folded; see LTSVLabelKey. The map is keyed that way
-		// so a record finds its value under the column the first record named,
-		// whatever case this one wrote it in.
-		seen := make(map[string]struct{})
+	// namedAt is the line that last named each column, which is how a label
+	// repeated within one record is told from one named by an earlier record
+	// without a set built per line.
+	namedAt := make([]int, len(header))
+	lineNum := 0
+	for rest, more := content, true; more; {
+		var line string
+		line, rest, more = strings.Cut(rest, "\n")
+		lineNum++
+		// Labels are compared folded; see LTSVLabelKey. A record's value goes to
+		// the column the first record named, whatever case this one wrote it in.
+		var record []string
+		named := 0
 		var unlabeled []string
-		for pair := range ltsvPairs(line) {
+		for pairs, morePairs := ltsvLine(line), true; morePairs; {
+			var pair string
+			pair, pairs, morePairs = strings.Cut(pairs, "\t")
 			key, value, ok := ltsvPair(pair)
 			if !ok {
 				// A field with nothing to name it is data no column can hold.
@@ -100,19 +121,23 @@ func readLTSV(src io.Reader, opts Options, emit Emit) (Result, error) {
 				continue
 			}
 			if strings.ContainsRune(key, 0) {
-				return Result{}, columnNameNULError(key, len(seen)+1)
+				return Result{}, columnNameNULError(key, named+1)
 			}
 			// A label repeated within the same record cannot be two distinct
 			// columns; keeping the last value would silently drop the earlier one,
-			// so reject it.
-			folded := LTSVLabelKey(key)
-			if _, dup := seen[folded]; dup {
+			// so reject it. The first pass saw every label, so each has a column.
+			column := labels.index[LTSVLabelKey(key)]
+			if namedAt[column] == lineNum {
 				return Result{}, duplicateColumnError("%q in LTSV record", key)
 			}
-			seen[folded] = struct{}{}
-			values[folded] = value
+			namedAt[column] = lineNum
+			named++
+			if record == nil {
+				record = make([]string, len(header))
+			}
+			record[column] = value
 		}
-		if len(values) == 0 && len(unlabeled) == 0 {
+		if named == 0 && len(unlabeled) == 0 {
 			continue
 		}
 		rowNum++
@@ -129,9 +154,8 @@ func readLTSV(src io.Reader, opts Options, emit Emit) (Result, error) {
 			}
 		}
 
-		record := make([]string, len(header))
-		for i, key := range header {
-			record[i] = values[LTSVLabelKey(key)]
+		if record == nil {
+			record = make([]string, len(header))
 		}
 		result.Total++
 		if err := rows.add(record); err != nil {
@@ -174,11 +198,11 @@ func QuoteFields(fields []string) string {
 	return strings.Join(quoted, ", ")
 }
 
-// ltsvPairs is the label-value pairs one line holds. Only the line terminator is
-// removed: TrimSpace took the trailing spaces of the last field with it, so a
-// value ending in a space lost it.
-func ltsvPairs(line string) func(func(string) bool) {
-	return strings.SplitSeq(strings.TrimRight(line, "\r"), "\t")
+// ltsvLine is the tab-separated pairs one line holds. Only the line terminator
+// is removed: TrimSpace took the trailing spaces of the last field with it, so
+// a value ending in a space lost it.
+func ltsvLine(line string) string {
+	return strings.TrimRight(line, "\r")
 }
 
 // ltsvPair splits one pair into its label and value, reporting whether it is a
