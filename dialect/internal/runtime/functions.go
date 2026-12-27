@@ -1383,6 +1383,16 @@ func fnDatePart(args []driver.Value) (driver.Value, error) {
 	if unit == unitSecond {
 		return secondsWithFraction(tm), nil
 	}
+	if unit == "epoch" {
+		if tm.Year() == 0 {
+			// A time of day carries no date, and its epoch is the seconds since
+			// midnight.
+			tm = tm.AddDate(1970, 0, 0)
+		}
+		if tm.Nanosecond() != 0 {
+			return float64(tm.UnixMicro()) / 1e6, nil
+		}
+	}
 	return datePartValue(unit, tm)
 }
 
