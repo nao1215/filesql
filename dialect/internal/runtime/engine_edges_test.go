@@ -288,6 +288,18 @@ func TestPostgreSQLFunctionsOnTheirEdges(t *testing.T) {
 		{"SELECT 'abc'::varchar(3)", "abc"},
 		{"SELECT 'abc'::varchar(2)", "ab"},
 		{"SELECT 'abc'::varchar(4)", "abc"},
+		{"SELECT extract(epoch FROM TIMESTAMP '1969-12-31 23:59:58.25')", "-1.75"},
+		{"SELECT extract(epoch FROM TIMESTAMP '1970-01-02 00:00:00')", "86400"},
+		{"SELECT date_part('epoch', TIMESTAMP '1970-01-01 01:00:00.5')", "3600.5"},
+		{"SELECT extract(epoch FROM TIME '01:02:03.5')", "3723.5"},
+		{"SELECT '2023-12-31 23:59:59.999'::timestamp(0)", "2024-01-01 00:00:00"},
+		{"SELECT '2023-12-31 23:59:59.994'::timestamp(2)", "2023-12-31 23:59:59.99"},
+		{"SELECT '2024-03-10 12:05:08.5'::timestamp(0)", "2024-03-10 12:05:09"},
+		{"SELECT '1999-07-04 09:08:07.5'::timestamp(0)", "1999-07-04 09:08:07"},
+		{"SELECT '2024-03-10 12:05:08.1234567'::timestamp", "2024-03-10 12:05:08.123457"},
+		{"SELECT '2024-03-10'::timestamp(2)", "2024-03-10 00:00:00"},
+		{"SELECT '23:59:59.999'::time(0)", "24:00:00"},
+		{"SELECT '10:00:01.26'::time(1)", "10:00:01.3"},
 	})
 }
 
