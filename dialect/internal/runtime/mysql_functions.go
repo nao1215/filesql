@@ -167,6 +167,11 @@ func mysqlNumericArgument(v driver.Value) (float64, bool) {
 // dialect: those read a string that spells no number as no number at all and
 // answer NULL, where MySQL reads it as zero and answers a number.
 func fnMySQLNumber(args []driver.Value) (driver.Value, error) {
+	if n, ok := args[0].(int64); ok {
+		// An integer is exact, and ROUND breaks its ties another way than it
+		// breaks a float's.
+		return n, nil
+	}
 	x, ok := mysqlNumericArgument(args[0])
 	if !ok {
 		return nil, nil
@@ -895,6 +900,30 @@ func compileMySQLRegexp(pattern, matchType string) (*regexp.Regexp, error) {
 		return nil, err
 	}
 	return compileRegexp(folded)
+}
+
+// mysqlTrim builds TRIM([BOTH | LEADING | TRAILING] remstr FROM str), which
+// removes whole copies of remstr: TRIM(LEADING 'ab' FROM 'bab') is 'bab', where
+// dialects.SQLite's ltrim reads the operand as a set of characters and answers
+// an empty string.
+func mysqlTrim(leading, trailing bool) scalarFn {
+	return func(args []driver.Value) (driver.Value, error) {
+		s, ok1 := toString(args[0])
+		remove, ok2 := toString(args[1])
+		if !ok1 || !ok2 {
+			return nil, nil
+		}
+		if remove == "" {
+			return s, nil
+		}
+		for leading && strings.HasPrefix(s, remove) {
+			s = s[len(remove):]
+		}
+		for trailing && strings.HasSuffix(s, remove) {
+			s = s[:len(s)-len(remove)]
+		}
+		return s, nil
+	}
 }
 
 // fnMySQLSHA1 implements SHA1(x): the digest as lowercase hexadecimal text,

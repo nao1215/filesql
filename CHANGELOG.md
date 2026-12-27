@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A MySQL compound `INTERVAL` that starts with a minus goes back. The minus was read as a delimiter, so `DATE_ADD('2024-01-10 00:00:00', INTERVAL '-1 2' DAY_HOUR)` answered `2024-01-11 02:00:00`, and it is now `2024-01-08 22:00:00` as in MySQL.
 - A MySQL TIME that starts with a count of days keeps the days. `ADDTIME('2024-01-01 00:00:00', '1 02:03:04')` added two hours in place of 26, `TIME('1 02:03:04')` answered `00:00:01`, and `TIMEDIFF` answered NULL. This covers every function that reads a TIME, and `CAST(... AS TIME)`.
 - MySQL `HOUR`, `MINUTE`, `SECOND` and `EXTRACT` read a TIME that is not a time of day. `HOUR('100:00:00')` was NULL and is now 100, and `EXTRACT(HOUR FROM '-01:02:03')` was NULL and is now -1.
+- MySQL `TRIM` removes the string it is given and not any of its characters. `TRIM(LEADING 'ab' FROM 'bab')` answered an empty string and is now `bab`.
+- `ROUND` of an integer to a negative number of places rounds a half away from zero under the MySQL and PostgreSQL dialects. `ROUND(25, -1)` answered 20 and is now 30. A floating-point value still rounds a half to the even neighbor.
 
 ## [0.61.0] - 2026-12-24
 

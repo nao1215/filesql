@@ -3,6 +3,7 @@ package lower
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nao1215/filesql/dialect/internal/ast"
 	"github.com/nao1215/filesql/dialect/internal/dialects"
@@ -463,8 +464,22 @@ func mysqlTextArgs(call *ast.FuncCall, positions ...int) *ast.FuncCall {
 }
 
 // mysqlTrim reads the SQL-standard TRIM into the SQLite function that trims the
-// same side.
+// same side. SQLite reads the second argument as a set of characters and MySQL
+// as one string to remove, which are the same thing for a single character. Any
+// other operand goes to a helper that removes the string.
 func mysqlTrim(call *ast.FuncCall) (ast.Expr, error) {
+	if len(call.Args) == 2 {
+		if remove, ok := literalText(call.Args[1]); !ok || utf8.RuneCountInString(remove) != 1 {
+			switch call.Syntax {
+			case ast.CallTrimLeading:
+				return rename(call, "mysql_trim_leading"), nil
+			case ast.CallTrimTrailing:
+				return rename(call, "mysql_trim_trailing"), nil
+			default:
+				return rename(call, "mysql_trim_both"), nil
+			}
+		}
+	}
 	switch call.Syntax {
 	case ast.CallTrimLeading:
 		return rename(mysqlTextArgs(call), "ltrim"), nil
