@@ -228,9 +228,9 @@ func registerAll() error {
 		unitYear:              {1, unaryDatePart(unitYear)},
 		unitMonth:             {1, unaryDatePart(unitMonth)},
 		unitDay:               {1, unaryDatePart(unitDay)},
-		unitHour:              {1, unaryDatePart(unitHour)},
-		unitMinute:            {1, unaryDatePart(unitMinute)},
-		unitSecond:            {1, unaryDatePart(unitSecond)},
+		unitHour:              {1, mysqlClockPart(unitHour)},
+		unitMinute:            {1, mysqlClockPart(unitMinute)},
+		unitSecond:            {1, mysqlClockPart(unitSecond)},
 		unitDayOfWeek:         {1, unaryDatePart(unitDayOfWeek)},
 		unitDayOfYear:         {1, unaryDatePart(unitDayOfYear)},
 		unitWeekday:           {1, unaryDatePart(unitWeekday)},
@@ -1561,11 +1561,16 @@ func fnMySQLDatePart(args []driver.Value) (driver.Value, error) {
 	if !ok {
 		return nil, nil
 	}
+	unit = strings.ToLower(strings.TrimSpace(unit))
 	tm, ok := toStringTime(args[1])
 	if !ok {
+		if micros, isTime := toMySQLTime(args[1]); isTime {
+			if value, has := mysqlTimePart(unit, micros); has {
+				return value, nil
+			}
+		}
 		return nil, nil
 	}
-	unit = strings.ToLower(strings.TrimSpace(unit))
 	switch unit {
 	case unitWeek:
 		week, _ := mysqlWeek(tm, 0)
@@ -2776,12 +2781,14 @@ func fnMySQLTimeOfDay(args []driver.Value) (driver.Value, error) {
 	return mysqlTimeFromNumber(args[0]), nil
 }
 
-// mysqlTimeFront matches the "[-]h:m[:s[.f]]" a MySQL TIME reads at the front
-// of a longer string. A fraction counts only after the seconds.
-var mysqlTimeFront = regexp.MustCompile(`^[-+]?[0-9]+:[0-9]+(?::[0-9]+(?:\.[0-9]+)?)?`)
+// mysqlTimeFront matches the "[-][d ]h:m[:s[.f]]" a MySQL TIME reads at the
+// front of a longer string, or the "[-]d hh" that stops at the hours. A fraction
+// counts only after the seconds.
+var mysqlTimeFront = regexp.MustCompile(
+	`^[-+]?(?:(?:[0-9]+[ \t]+)?[0-9]+:[0-9]+(?::[0-9]+(?:\.[0-9]+)?)?|[0-9]+[ \t]+[0-9]{2,})`)
 
-// mysqlTimeAtFront returns the "[-]h:m[:s[.f]]" at the front of s, reporting
-// false when s does not start with an hour and at least one digit of minutes.
+// mysqlTimeAtFront returns what mysqlTimeFront matches at the front of s,
+// reporting false when s starts with no such time.
 func mysqlTimeAtFront(s string) (string, bool) {
 	front := mysqlTimeFront.FindString(strings.TrimLeft(s, " \t\n\v\f\r"))
 	return front, front != ""
