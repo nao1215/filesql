@@ -141,14 +141,15 @@ func intervalAdd(name string, value ast.Expr, iv *ast.IntervalExpr, sign string,
 		amount = &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: paren(amount), Span: span}
 	}
 	if mysqlCompositeUnits[strings.ToUpper(iv.Unit)] {
-		// A compound value carries its fields in one string, so the sign is a
-		// separate argument rather than a negation of the amount.
-		sign := int64(1)
-		if negated(amount) {
-			sign = -1
+		// A compound value carries its fields in one string, so the direction is
+		// a separate argument rather than a negation of the amount. The helper
+		// reads the minus of the value itself.
+		direction := int64(1)
+		if sign == "-" {
+			direction = -1
 		}
 		return helper("mysql_interval_compound", span, value, iv.Value,
-			text(strings.ToLower(iv.Unit), span), number(sign, span)), nil
+			text(strings.ToLower(iv.Unit), span), number(direction, span)), nil
 	}
 	unit, ok := intervalUnitName(iv.Unit)
 	if !ok {
@@ -363,14 +364,6 @@ func (r *mysqlRules) Call(call *ast.FuncCall) (ast.Expr, error) {
 		return rename(call, "unicode_lower"), nil
 	}
 	return call, nil
-}
-
-// negated reports whether an amount was turned round, which is how a compound
-// interval carries its direction: its fields are in one string, so the sign is
-// a separate argument rather than a negation of the value.
-func negated(e ast.Expr) bool {
-	u, ok := e.(*ast.UnaryExpr)
-	return ok && u.Op == ast.UnaryMinus
 }
 
 // mysqlMathHelper names the helper for a numeric function whose MySQL reading
