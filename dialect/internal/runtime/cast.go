@@ -627,6 +627,13 @@ func castToTimeValue(v driver.Value, strict bool) (driver.Value, error) {
 		s, _ := toString(v)
 		return nil, fmt.Errorf("%w: %q is not a valid time value", ErrInvalidCast, s)
 	}
+	if s, ok := toString(v); ok {
+		if front, found := mysqlTimeAtFront(s); found {
+			if micros, ok := parseMySQLTime(front); ok {
+				return formatMySQLTime(micros), nil
+			}
+		}
+	}
 	return mysqlTimeFromNumber(v), nil
 }
 

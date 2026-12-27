@@ -297,12 +297,12 @@ func fnMySQLTimeDiff(args []driver.Value) (driver.Value, error) {
 	if !hasCalendarDate(s1) {
 		// Bare TIME values, whose hours may pass 23 and carry a sign, which
 		// the calendar parser cannot read.
-		n1, ok1 := mysqlClockNanos(s1)
-		n2, ok2 := mysqlClockNanos(s2)
+		n1, ok1 := parseMySQLTime(s1)
+		n2, ok2 := parseMySQLTime(s2)
 		if !ok1 || !ok2 {
 			return nil, nil
 		}
-		return renderMySQLTime(n1 - n2), nil
+		return renderMySQLTime((n1 - n2) * int64(time.Microsecond)), nil
 	}
 	t1, ok1 := parseTime(s1)
 	t2, ok2 := parseTime(s2)
@@ -331,58 +331,6 @@ func renderMySQLTime(nanos int64) string {
 		out += fmt.Sprintf(".%06d", frac/int64(time.Microsecond))
 	}
 	return out
-}
-
-// mysqlClockNanos reads a dialects.MySQL TIME value — an optional sign, hours that may
-// pass 23, minutes, seconds and an optional fraction — as signed nanoseconds
-// from 00:00:00. ok is false when s is not that shape.
-func mysqlClockNanos(s string) (int64, bool) {
-	s = strings.TrimSpace(s)
-	rest, negative := strings.CutPrefix(s, "-")
-	clock, frac, hasFrac := strings.Cut(rest, ".")
-	parts := strings.Split(clock, ":")
-	if len(parts) != 3 {
-		return 0, false
-	}
-	fields := make([]int64, 3)
-	for i, part := range parts {
-		if part == "" || (i > 0 && len(part) > 2) {
-			return 0, false
-		}
-		n, err := strconv.ParseInt(part, 10, 64)
-		if err != nil {
-			return 0, false
-		}
-		fields[i] = n
-	}
-	if fields[1] > 59 || fields[2] > 59 {
-		return 0, false
-	}
-	// dialects.MySQL clamps each TIME argument to its range before subtracting, so
-	// TIMEDIFF('2000:00:00', '1000:00:00') is zero. Clamping here also keeps
-	// an absurd hour count from overflowing the multiplication.
-	if fields[0] > mysqlTimeMaxSeconds/3600 {
-		nanos := int64(mysqlTimeMaxSeconds) * int64(time.Second)
-		if negative {
-			nanos = -nanos
-		}
-		return nanos, true
-	}
-	nanos := (fields[0]*3600 + fields[1]*60 + fields[2]) * int64(time.Second)
-	if hasFrac {
-		if len(frac) > 9 {
-			frac = frac[:9]
-		}
-		n, err := strconv.ParseInt(frac+strings.Repeat("0", 9-len(frac)), 10, 64)
-		if err != nil {
-			return 0, false
-		}
-		nanos += n
-	}
-	if negative {
-		nanos = -nanos
-	}
-	return nanos, true
 }
 
 // hasCalendarDate reports whether a datetime string carries a calendar date,
