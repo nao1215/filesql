@@ -288,6 +288,22 @@ func TestPostgreSQLFunctionsOnTheirEdges(t *testing.T) {
 		{"SELECT 'abc'::varchar(3)", "abc"},
 		{"SELECT 'abc'::varchar(2)", "ab"},
 		{"SELECT 'abc'::varchar(4)", "abc"},
+		{"SELECT substring('foobar', 'o.b')", "oob"},
+		{"SELECT substring('foobar', 'o(.)b')", "o"},
+		{"SELECT substring('foobar', 'zz')", wantNull},
+		{"SELECT substring('foobar', '2')", wantNull},
+		{"SELECT substring('foobar', '%#\"o_b#\"%', '#')", "oob"},
+		{"SELECT substring('foobar', 2, 3)", "oob"},
+		{"SELECT substr('foobar', '2')", "oobar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 3)", "foXbar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 100)", "foobar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 1, 0)", "fXXbar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 1, 2)", "foXbar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 1, 3)", "foobar"},
+		{"SELECT regexp_replace('foobar', 'O', 'X', 1, 2, 'i')", "foXbar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 1, 1, 'g')", "fXobar"},
+		{"SELECT regexp_replace('héllo', 'l', 'X', 4, 0)", "hélXo"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 1, NULL)", wantNull},
 	})
 }
 

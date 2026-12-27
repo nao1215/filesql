@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- PostgreSQL `substring(s, pattern)` matches the pattern, as `substring(s FROM pattern)` already did. The comma spelling read the pattern as a position, so `substring('foobar', 'o.b')` answered `foobar` and is now `oob`, and a pattern with no match is NULL.
+- PostgreSQL `regexp_replace` takes a start and an occurrence. A start in the fourth place was read as flags and ignored, so `regexp_replace('foobar', 'o', 'X', 3)` answered `fXobar` and is now `foXbar`. The five and six argument forms failed with an argument count error.
+
 ## [0.61.0] - 2026-12-24
 
 ### Fixed

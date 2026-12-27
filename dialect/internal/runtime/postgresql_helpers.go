@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -347,9 +348,85 @@ func fnRegexpReplace(args []driver.Value) (driver.Value, error) {
 
 // fnPostgresRegexpReplace implements dialects.PostgreSQL regexp_replace(source, pattern,
 // replacement[, flags]), whose three-argument form replaces the first match
-// alone; the rest need the "g" flag.
+// alone; the rest need the "g" flag. The other spelling, regexp_replace(source,
+// pattern, replacement, start[, N[, flags]]), is told from it by a number where
+// the flags would stand.
 func fnPostgresRegexpReplace(args []driver.Value) (driver.Value, error) {
+	if len(args) > 4 {
+		return pgRegexpReplaceAt(args)
+	}
+	if len(args) == 4 {
+		if _, isStart := args[3].(int64); isStart {
+			return pgRegexpReplaceAt(args)
+		}
+	}
 	return regexpReplace(args, false)
+}
+
+// pgRegexpReplaceAt implements the regexp_replace that takes a 1-based start
+// and which match to replace: 1 when N is absent, every match when it is 0. The
+// "g" flag means nothing beside an N, which already says how many.
+func pgRegexpReplaceAt(args []driver.Value) (driver.Value, error) {
+	if len(args) > 6 {
+		return nil, fmt.Errorf("dialect: REGEXP_REPLACE expects 3 to 6 arguments, got %d", len(args))
+	}
+	src, ok1 := toString(args[0])
+	pattern, ok2 := toString(args[1])
+	repl, ok3 := toString(args[2])
+	start, ok4 := toInt(args[3])
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		return nil, nil
+	}
+	occurrence := int64(1)
+	if len(args) > 4 {
+		n, ok := toInt(args[4])
+		if !ok {
+			return nil, nil
+		}
+		occurrence = n
+	}
+	if len(args) > 5 {
+		flags, ok := toString(args[5])
+		if !ok {
+			return nil, nil
+		}
+		if strings.Contains(flags, "i") {
+			pattern = "(?i)" + pattern
+		}
+	}
+	if start < 1 {
+		return nil, fmt.Errorf("dialect: invalid value for parameter \"start\": %d", start)
+	}
+	if occurrence < 0 {
+		return nil, fmt.Errorf("dialect: invalid value for parameter \"n\": %d", occurrence)
+	}
+	re, err := compileRegexp(pattern)
+	if err != nil {
+		return nil, err
+	}
+	if start > int64(utf8.RuneCountInString(src))+1 {
+		return src, nil
+	}
+	return replaceMatchFrom(re, src, start, occurrence, pgReplacement(repl)), nil
+}
+
+// replaceMatchFrom replaces one match of re, counted from the 1-based character
+// position start, or every match from there when occurrence is 0. The caller has
+// checked that start is within src.
+func replaceMatchFrom(re *regexp.Regexp, src string, start, occurrence int64, expansion string) string {
+	cut := runeByteOffset(src, start-1)
+	head, tail := src[:cut], src[cut:]
+	if occurrence == 0 {
+		return head + re.ReplaceAllString(tail, expansion)
+	}
+	wanted := clampInt(occurrence)
+	matches := re.FindAllStringSubmatchIndex(tail, wanted)
+	if len(matches) < wanted {
+		return src
+	}
+	loc := matches[wanted-1]
+	out := re.ExpandString([]byte(tail[:loc[0]]), expansion, tail, loc)
+	return head + string(out) + tail[loc[1]:]
 }
 
 // regexpReplace is the shared body of the flag-taking REGEXP_REPLACE forms.
@@ -439,32 +516,19 @@ func fnMySQLRegexpReplace(args []driver.Value) (driver.Value, error) {
 	if err != nil {
 		return nil, err
 	}
-	runes := []rune(src)
-	if pos < 1 || pos > int64(len(runes))+1 {
+	if pos < 1 || pos > int64(utf8.RuneCountInString(src))+1 {
 		return nil, fmt.Errorf("dialect: REGEXP_REPLACE position %d is out of bounds", pos)
 	}
 	re, err := compileRegexp(pattern)
 	if err != nil {
 		return nil, err
 	}
-	head, tail := string(runes[:pos-1]), string(runes[pos-1:])
-	expansion := mysqlReplacement(repl)
-	if occurrence == 0 {
-		return head + re.ReplaceAllString(tail, expansion), nil
+	// A negative occurrence is not a form dialects.MySQL documents; it answers
+	// the first match there.
+	if occurrence < 0 {
+		occurrence = 1
 	}
-	// A negative occurrence is not a form dialects.MySQL documents; it answers the first
-	// match there, so the count below starts at one for anything under it.
-	wanted := clampInt(occurrence)
-	if wanted < 1 {
-		wanted = 1
-	}
-	matches := re.FindAllStringSubmatchIndex(tail, wanted)
-	if len(matches) < wanted {
-		return src, nil
-	}
-	loc := matches[wanted-1]
-	out := re.ExpandString([]byte(tail[:loc[0]]), expansion, tail, loc)
-	return head + string(out) + tail[loc[1]:], nil
+	return replaceMatchFrom(re, src, pos, occurrence, mysqlReplacement(repl)), nil
 }
 
 // applyMySQLMatchType folds a dialects.MySQL match_type string into the pattern as Go

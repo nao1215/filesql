@@ -724,7 +724,9 @@ func pgSubstring(call *ast.FuncCall) (ast.Expr, error) {
 	if call.Syntax == ast.CallSubstringSimilar {
 		return rename(call, "similar_substring"), nil
 	}
-	if call.Syntax != ast.CallSubstringFrom || len(call.Args) < 2 {
+	// SUBSTRING takes a pattern in either spelling: SUBSTRING(s, 'o.b') is
+	// SUBSTRING(s FROM 'o.b'). SUBSTR has only the position form.
+	if callName(call) == fnNameSubstr || len(call.Args) < 2 {
 		return rename(call, "postgresql_substr"), nil
 	}
 	_, fromIsText := literalText(call.Args[1])
