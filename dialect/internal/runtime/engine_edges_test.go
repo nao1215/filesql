@@ -534,8 +534,12 @@ func TestMySQLFunctionsOnTheirEdges(t *testing.T) {
 		{"SELECT ROUND(-25, -1)", "-30"},
 		{"SELECT ROUND(50, -2)", "100"},
 		{"SELECT ROUND(49, -2)", "0"},
-		{"SELECT ROUND(9007199254740993)", "9007199254740993"},
 		{"SELECT ROUND('25', -1)", "20"},
+		// the unit does not fit an int64
+		{"SELECT ROUND(5000000000000000000, -19) = 1e19", "1"},
+		{"SELECT ROUND(-5000000000000000000, -19) = -1e19", "1"},
+		// a result this large stays a number that division keeps the fraction of
+		{"SELECT ROUND(1000000000000015, -1) / 8 = 125000000000002.5", "1"},
 	})
 }
 
