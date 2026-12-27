@@ -522,6 +522,20 @@ func TestMySQLFunctionsOnTheirEdges(t *testing.T) {
 		{"SELECT DATE_SUB('2024-01-10 00:00:00', INTERVAL -1 DAY_HOUR)", "2024-01-10 01:00:00"},
 		{"SELECT '2024-01-10 00:00:00' - INTERVAL -(1) DAY_HOUR", "2024-01-10 01:00:00"},
 		{"SELECT '2024-01-10 00:00:00' + INTERVAL (0 - 1) DAY_HOUR", "2024-01-09 23:00:00"},
+		{"SELECT TRIM(LEADING 'ab' FROM 'bab')", "bab"},
+		{"SELECT TRIM(LEADING 'ab' FROM 'ababcab')", "cab"},
+		{"SELECT TRIM(TRAILING 'ab' FROM 'ababcab')", "ababc"},
+		{"SELECT TRIM(BOTH 'aa' FROM 'aaa')", "a"},
+		{"SELECT TRIM('aba' FROM 'ababa')", "ba"},
+		{"SELECT TRIM(LEADING '' FROM 'abc')", "abc"},
+		{"SELECT TRIM(BOTH NULL FROM 'a')", wantNull},
+		{"SELECT TRIM(BOTH 1 FROM 1231)", "23"},
+		{"SELECT ROUND(25, -1)", "30"},
+		{"SELECT ROUND(-25, -1)", "-30"},
+		{"SELECT ROUND(50, -2)", "100"},
+		{"SELECT ROUND(49, -2)", "0"},
+		{"SELECT ROUND(9007199254740993)", "9007199254740993"},
+		{"SELECT ROUND('25', -1)", "20"},
 	})
 }
 

@@ -297,6 +297,9 @@ func registerAll() error {
 		"mysql_format":         {2, fnMySQLFormat},
 		"mysql_left":           {2, mysqlTextArgs(fnMySQLLeft, 0)},
 		"mysql_right":          {2, mysqlTextArgs(fnMySQLRight, 0)},
+		"mysql_trim_leading":   {2, mysqlTextArgs(mysqlTrim(true, false), 0, 1)},
+		"mysql_trim_trailing":  {2, mysqlTextArgs(mysqlTrim(false, true), 0, 1)},
+		"mysql_trim_both":      {2, mysqlTextArgs(mysqlTrim(true, true), 0, 1)},
 		"mysql_regexp_replace": {-1, mysqlTextArgs(fnMySQLRegexpReplace, 0, 1)},
 		"mysql_divide":         {2, divideFloat(false)},
 		"mysql_mod":            {2, moduloDialect(false)},
@@ -2046,6 +2049,9 @@ const float64MaxDecimalExponent = 308
 // and 4. Every non-integer value dialects.SQLite holds is a float, so this is the rule
 // that matches what a REAL column loaded from a file does in either engine.
 //
+// An integer is exact in both engines, and an exact value rounds its half away
+// from zero: ROUND(25, -1) is 30.
+//
 // The one case it cannot match is a decimal literal written in the query:
 // dialects.MySQL reads 2.5 as an exact decimal and answers 3, and dialects.SQLite has no type to
 // tell that from the double 2.5e0, which dialects.MySQL answers 2 for. The column is the
@@ -2067,6 +2073,11 @@ func fnDialectRoundEven(args []driver.Value) (driver.Value, error) {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return value, nil
 	}
+	if n, isInt := args[0].(int64); isInt {
+		if rounded, fits := roundIntHalfAway(n, digits); fits {
+			return rounded, nil
+		}
+	}
 	if digits < -float64MaxDecimalExponent {
 		return int64(0), nil
 	}
@@ -2084,6 +2095,31 @@ func fnDialectRoundEven(args []driver.Value) (driver.Value, error) {
 		return int64(rounded), nil
 	}
 	return rounded, nil
+}
+
+// roundIntHalfAway rounds an integer to digits places, with a half going away
+// from zero. It reports false when the unit or the answer does not fit an int64.
+func roundIntHalfAway(n, digits int64) (int64, bool) {
+	if digits >= 0 {
+		return n, true
+	}
+	unit := int64(1)
+	for ; digits < 0; digits++ {
+		if unit > math.MaxInt64/10 {
+			return 0, false
+		}
+		unit *= 10
+	}
+	// The remainder is compared with what is left of the unit rather than
+	// doubled, which would wrap for the largest units.
+	quo, rem := n/unit, n%unit
+	switch {
+	case rem >= unit-rem:
+		quo++
+	case -rem >= unit+rem:
+		quo--
+	}
+	return mulNoOverflow(quo, unit)
 }
 
 // roundHalfToEven rounds value to digits decimal places, breaking an exact tie
