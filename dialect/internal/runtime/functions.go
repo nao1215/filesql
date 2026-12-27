@@ -2073,10 +2073,8 @@ func fnDialectRoundEven(args []driver.Value) (driver.Value, error) {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return value, nil
 	}
-	if n, isInt := args[0].(int64); isInt {
-		if rounded, fits := roundIntHalfAway(n, digits); fits {
-			return rounded, nil
-		}
+	if _, isInt := args[0].(int64); isInt && digits < 0 {
+		return fnDialectRound(args)
 	}
 	if digits < -float64MaxDecimalExponent {
 		return int64(0), nil
@@ -2095,31 +2093,6 @@ func fnDialectRoundEven(args []driver.Value) (driver.Value, error) {
 		return int64(rounded), nil
 	}
 	return rounded, nil
-}
-
-// roundIntHalfAway rounds an integer to digits places, with a half going away
-// from zero. It reports false when the unit or the answer does not fit an int64.
-func roundIntHalfAway(n, digits int64) (int64, bool) {
-	if digits >= 0 {
-		return n, true
-	}
-	unit := int64(1)
-	for ; digits < 0; digits++ {
-		if unit > math.MaxInt64/10 {
-			return 0, false
-		}
-		unit *= 10
-	}
-	// The remainder is compared with what is left of the unit rather than
-	// doubled, which would wrap for the largest units.
-	quo, rem := n/unit, n%unit
-	switch {
-	case rem >= unit-rem:
-		quo++
-	case -rem >= unit+rem:
-		quo--
-	}
-	return mulNoOverflow(quo, unit)
 }
 
 // roundHalfToEven rounds value to digits decimal places, breaking an exact tie
