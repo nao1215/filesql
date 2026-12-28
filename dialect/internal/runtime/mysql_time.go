@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -63,6 +64,9 @@ func clampTime(micros int64) int64 {
 // not limited to 24, so "100:00:00" is six days and four hours.
 func parseMySQLTime(s string) (int64, bool) {
 	s = strings.TrimSpace(s)
+	if m := mysqlTimeDays.FindStringSubmatch(s); m != nil {
+		return parseTimeWithDays(m[1] == "-", m[2], m[3])
+	}
 	// A datetime carries its date in front; the TIME is what follows it. The
 	// "T" form is read as well as the space form, which dialects.MySQL does not do -- it
 	// coerces the whole string and answers a number from its digits -- because
@@ -102,6 +106,35 @@ func parseMySQLTime(s string) (int64, bool) {
 		}
 		micros += seconds*microsPerSecond + frac
 	}
+	if negative {
+		micros = -micros
+	}
+	return clampTime(micros), true
+}
+
+// mysqlTimeDays matches a TIME that opens with a count of days: '1 02:03:04' is
+// 26:03:04. dialects.MySQL reads the days only when at least two characters
+// follow the blank, so '1 2' is one second rather than a day and two hours.
+var mysqlTimeDays = regexp.MustCompile(`^(-?)([0-9]+)[ \t]+([0-9][^ \t]+)$`)
+
+// parseTimeWithDays reads the "D HH[:MM[:SS]]" form of a TIME. What follows the
+// days starts at the hours, so '1 02' is 26 hours where '02' is two seconds.
+func parseTimeWithDays(negative bool, dayCount, clock string) (int64, bool) {
+	days, ok := parseTimeField(dayCount)
+	if !ok {
+		return 0, false
+	}
+	if !strings.Contains(clock, ":") {
+		clock, _, _ = strings.Cut(clock, ".")
+		clock += ":00"
+	}
+	micros, ok := parseMySQLTime(clock)
+	if !ok {
+		return 0, false
+	}
+	// Any count past the largest TIME clamps, so it is cut before it is
+	// multiplied.
+	micros += min(days, mysqlTimeMaxMicros/microsPerHour) * 24 * microsPerHour
 	if negative {
 		micros = -micros
 	}
@@ -248,6 +281,11 @@ func fnMySQLIntervalCompound(args []driver.Value) (driver.Value, error) {
 	fields, ok := mysqlCompositeParts[strings.ToLower(strings.TrimSpace(unit))]
 	if !ok {
 		return nil, fmt.Errorf("%w: unsupported INTERVAL unit %q", sqlerr.ErrUnsupportedSyntax, unit)
+	}
+	if strings.HasPrefix(strings.TrimSpace(value), "-") {
+		// A leading minus turns the whole interval round, so '-1 2' DAY_HOUR is
+		// 26 hours back. A minus further in is a delimiter like any other.
+		sign = -sign
 	}
 	components := splitIntervalComponents(value)
 	if len(components) == 0 {
@@ -528,6 +566,59 @@ func mysqlCompositePart(part string, tm time.Time) (driver.Value, bool, error) {
 		out = out*int64(math.Pow10(width)) + value
 	}
 	return out, true, nil
+}
+
+// mysqlTimePart is EXTRACT over a TIME, which is a signed span rather than a
+// point on a clock: the hours run past 23, a compound part that names the day
+// has no day to give, and every field carries the sign. It reports false for a
+// part a TIME does not have.
+func mysqlTimePart(part string, micros int64) (int64, bool) {
+	fields, composite := mysqlCompositeParts[part]
+	if !composite {
+		fields = []string{part}
+	}
+	if fields[0] == unitDay && composite {
+		fields = fields[1:]
+	}
+	sign := int64(1)
+	if micros < 0 {
+		sign, micros = -1, -micros
+	}
+	var out int64
+	for _, field := range fields {
+		var value int64
+		switch field {
+		case unitHour:
+			value = micros / microsPerHour
+		case unitMinute:
+			value = micros / microsPerMinute % 60
+		case unitSecond:
+			value = micros / microsPerSecond % 60
+		case unitMicrosecond:
+			value = micros % microsPerSecond
+		default:
+			return 0, false
+		}
+		out = out*int64(math.Pow10(mysqlCompositeWidths[field])) + value
+	}
+	return sign * out, true
+}
+
+// mysqlClockPart builds HOUR, MINUTE and SECOND, which read a TIME as well as a
+// datetime. They answer the field without the sign EXTRACT gives it, so
+// HOUR('-01:02:03') is 1.
+func mysqlClockPart(unit string) scalarFn {
+	return func(args []driver.Value) (driver.Value, error) {
+		if tm, ok := toStringTime(args[0]); ok {
+			return datePartValue(unit, tm)
+		}
+		micros, ok := toMySQLTime(args[0])
+		if !ok {
+			return nil, nil
+		}
+		value, _ := mysqlTimePart(unit, max(micros, -micros))
+		return value, nil
+	}
 }
 
 // mysqlSinglePart is the value of one plain date part, which the compound names

@@ -3,6 +3,7 @@ package lower
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/nao1215/filesql/dialect/internal/ast"
 	"github.com/nao1215/filesql/dialect/internal/dialects"
@@ -141,14 +142,15 @@ func intervalAdd(name string, value ast.Expr, iv *ast.IntervalExpr, sign string,
 		amount = &ast.UnaryExpr{Op: ast.UnaryMinus, Expr: paren(amount), Span: span}
 	}
 	if mysqlCompositeUnits[strings.ToUpper(iv.Unit)] {
-		// A compound value carries its fields in one string, so the sign is a
-		// separate argument rather than a negation of the amount.
-		sign := int64(1)
-		if negated(amount) {
-			sign = -1
+		// A compound value carries its fields in one string, so the direction is
+		// a separate argument rather than a negation of the amount. The helper
+		// reads the minus of the value itself.
+		direction := int64(1)
+		if sign == "-" {
+			direction = -1
 		}
 		return helper("mysql_interval_compound", span, value, iv.Value,
-			text(strings.ToLower(iv.Unit), span), number(sign, span)), nil
+			text(strings.ToLower(iv.Unit), span), number(direction, span)), nil
 	}
 	unit, ok := intervalUnitName(iv.Unit)
 	if !ok {
@@ -365,14 +367,6 @@ func (r *mysqlRules) Call(call *ast.FuncCall) (ast.Expr, error) {
 	return call, nil
 }
 
-// negated reports whether an amount was turned round, which is how a compound
-// interval carries its direction: its fields are in one string, so the sign is
-// a separate argument rather than a negation of the value.
-func negated(e ast.Expr) bool {
-	u, ok := e.(*ast.UnaryExpr)
-	return ok && u.Op == ast.UnaryMinus
-}
-
 // mysqlMathHelper names the helper for a numeric function whose MySQL reading
 // of its argument differs from SQLite's.
 func mysqlMathHelper(name string) string {
@@ -470,8 +464,22 @@ func mysqlTextArgs(call *ast.FuncCall, positions ...int) *ast.FuncCall {
 }
 
 // mysqlTrim reads the SQL-standard TRIM into the SQLite function that trims the
-// same side.
+// same side. SQLite reads the second argument as a set of characters and MySQL
+// as one string to remove, which are the same thing for a single character. Any
+// other operand goes to a helper that removes the string.
 func mysqlTrim(call *ast.FuncCall) (ast.Expr, error) {
+	if len(call.Args) == 2 {
+		if remove, ok := literalText(call.Args[1]); !ok || utf8.RuneCountInString(remove) != 1 {
+			switch call.Syntax {
+			case ast.CallTrimLeading:
+				return rename(call, "mysql_trim_leading"), nil
+			case ast.CallTrimTrailing:
+				return rename(call, "mysql_trim_trailing"), nil
+			default:
+				return rename(call, "mysql_trim_both"), nil
+			}
+		}
+	}
 	switch call.Syntax {
 	case ast.CallTrimLeading:
 		return rename(mysqlTextArgs(call), "ltrim"), nil

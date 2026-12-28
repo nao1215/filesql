@@ -312,7 +312,8 @@
 // non-integer SQLite holds is a floating-point value, so the even rule is the
 // one a REAL column loaded from a file gets in either engine; what it cannot
 // reproduce is a decimal literal written in the query, which MySQL reads as an
-// exact decimal and rounds away from zero.
+// exact decimal and rounds away from zero. An integer is exact on both sides,
+// and its half goes away from zero as well: ROUND(25, -1) is 30.
 //
 // A value with a decimal point is a binary floating-point value here, where
 // MySQL and PostgreSQL hold an exact decimal, so arithmetic over such values

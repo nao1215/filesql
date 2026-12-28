@@ -273,10 +273,16 @@ func castValue(d dialects.Dialect, target string, v driver.Value) (driver.Value,
 	case castDate:
 		return castToTimeString(v, layoutDateOnly, strict)
 	case castTime:
+		if tm, ok := toStringTime(v); ok && d == dialects.PostgreSQL && hasTimeOfDay(v) {
+			return pgTimeOfDay(tm, secondsPrecision(params)), nil
+		}
 		return castToTimeValue(v, strict)
 	case castYear:
 		return castToYear(v)
 	case castTimestamp:
+		if tm, ok := toStringTime(v); ok && d == dialects.PostgreSQL {
+			return formatDateTimeValue(pgRoundSeconds(tm, secondsPrecision(params))), nil
+		}
 		return castToTimestampValue(v, strict)
 	case castUUID:
 		return castToUUID(v)
@@ -627,6 +633,13 @@ func castToTimeValue(v driver.Value, strict bool) (driver.Value, error) {
 		s, _ := toString(v)
 		return nil, fmt.Errorf("%w: %q is not a valid time value", ErrInvalidCast, s)
 	}
+	if s, ok := toString(v); ok {
+		if front, found := mysqlTimeAtFront(s); found {
+			if micros, ok := parseMySQLTime(front); ok {
+				return formatMySQLTime(micros), nil
+			}
+		}
+	}
 	return mysqlTimeFromNumber(v), nil
 }
 
@@ -643,6 +656,44 @@ func castToTimestampValue(v driver.Value, strict bool) (driver.Value, error) {
 		return nil, fmt.Errorf("%w: %q is not a valid timestamp value", ErrInvalidCast, s)
 	}
 	return nil, nil
+}
+
+// secondsPrecision is how many digits of a second a dialects.PostgreSQL timestamp(p) or
+// time(p) keeps. Six is both the default and the most there is: PostgreSQL
+// reads timestamp(7) as timestamp(6).
+func secondsPrecision(params []int) int {
+	if len(params) == 0 {
+		return 6
+	}
+	return min(params[0], 6)
+}
+
+// pgRoundSeconds rounds a timestamp to a precision. dialects.PostgreSQL holds one as
+// microseconds from 2000-01-01 and rounds a half away from that day, so a half
+// second goes up after it and down before it.
+func pgRoundSeconds(tm time.Time, precision int) time.Time {
+	origin := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+	unit := int64(math.Pow10(6 - precision))
+	whole := tm.Unix() - origin.Unix()
+	// The seconds are whole in every precision, so the fraction alone is
+	// rounded.
+	nanos := int64(tm.Nanosecond())
+	unit *= int64(time.Microsecond)
+	up := nanos%unit*2 > unit || (nanos%unit*2 == unit && whole >= 0)
+	nanos -= nanos % unit
+	if up {
+		nanos += unit
+	}
+	return time.Unix(tm.Unix(), nanos).UTC()
+}
+
+// pgTimeOfDay writes a time of day at a precision. A fraction that rounds up at
+// 23:59:59 answers 24:00:00, which is a value dialects.PostgreSQL's time holds.
+func pgTimeOfDay(tm time.Time, precision int) string {
+	unit := time.Duration(math.Pow10(6-precision)) * time.Microsecond
+	sinceMidnight := time.Duration(tm.Hour())*time.Hour + time.Duration(tm.Minute())*time.Minute +
+		time.Duration(tm.Second())*time.Second + time.Duration(tm.Nanosecond())
+	return formatMySQLTime(sinceMidnight.Round(unit).Microseconds())
 }
 
 // hasTimeOfDay reports whether the value carries a time rather than only a date.
