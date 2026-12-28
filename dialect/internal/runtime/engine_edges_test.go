@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"database/sql/driver"
 	"testing"
 
 	"github.com/nao1215/filesql/dialect/internal/dialects"
@@ -321,7 +322,32 @@ func TestPostgreSQLFunctionsOnTheirEdges(t *testing.T) {
 		{"SELECT regexp_replace('foobar', 'o', 'X', 1, 1, 'g')", "fXobar"},
 		{"SELECT regexp_replace('héllo', 'l', 'X', 4, 0)", "hélXo"},
 		{"SELECT regexp_replace('foobar', 'o', 'X', 1, NULL)", wantNull},
+		{"SELECT regexp_replace('foobar', '^o', 'X', 2)", "foobar"},
+		{"SELECT regexp_replace('foobar', '^o', 'X', 2, 0)", "foobar"},
+		{"SELECT regexp_replace('foobar', '(o)(b)', '\\2\\1', 3)", "foboar"},
+		{"SELECT regexp_replace('abc', '.*', 'X', 1, 2)", "abcX"},
+		{"SELECT regexp_replace('abc', '.*', 'X', 1, 0)", "XX"},
+		{"SELECT regexp_replace('abc', 'b*', 'X', 1, 3)", "abXc"},
+		{"SELECT regexp_replace('héé', 'x*', 'X', 2, 0)", "hXéXéX"},
 	})
+}
+
+// TestPostgresRegexpReplaceNumbers pins which start and occurrence arguments
+// are read as a number. PostgreSQL has no regexp_replace that takes a double, but
+// an integer column can reach the function as a REAL.
+func TestPostgresRegexpReplaceNumbers(t *testing.T) {
+	t.Parallel()
+
+	got, err := fnPostgresRegexpReplace([]driver.Value{"foobar", "o", "X", 3.0})
+	if err != nil || got != "foXbar" {
+		t.Errorf("start 3.0: got %v, %v, want foXbar", got, err)
+	}
+	for _, rest := range [][]driver.Value{{3.5}, {"x", int64(1)}, {int64(1), "x"}, {int64(1), 1.5}, {int64(0)}} {
+		args := append([]driver.Value{"foobar", "o", "X"}, rest...)
+		if got, err := fnPostgresRegexpReplace(args); err == nil {
+			t.Errorf("%v: got %v, want an error", rest, got)
+		}
+	}
 }
 
 // TestMySQLFunctionsOnTheirEdges pins the MySQL functions on the edges of
