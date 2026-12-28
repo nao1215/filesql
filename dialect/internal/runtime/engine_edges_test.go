@@ -328,6 +328,8 @@ func TestPostgreSQLFunctionsOnTheirEdges(t *testing.T) {
 		{"SELECT regexp_replace('abc', '.*', 'X', 1, 2)", "abcX"},
 		{"SELECT regexp_replace('abc', '.*', 'X', 1, 0)", "XX"},
 		{"SELECT regexp_replace('abc', 'b*', 'X', 1, 3)", "abXc"},
+		{"SELECT regexp_replace('abc', '.*', 'X', 'g')", "XX"},
+		{"SELECT regexp_replace('abc', 'b*', 'X', 'g')", "XaXXcX"},
 		{"SELECT regexp_replace('héé', 'x*', 'X', 2, 0)", "hXéXéX"},
 	})
 }

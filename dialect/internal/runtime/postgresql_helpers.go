@@ -404,20 +404,10 @@ func pgRegexpReplaceAt(args []driver.Value) (driver.Value, error) {
 	if occurrence < 0 {
 		return nil, fmt.Errorf("dialect: invalid value for parameter \"n\": %d", occurrence)
 	}
-	re, err := compileRegexp(pattern)
-	if err != nil {
-		return nil, err
-	}
 	if start > int64(utf8.RuneCountInString(src))+1 {
 		return src, nil
 	}
-	// The same pattern for a search that begins inside src. It takes in the
-	// character before the start, so that ^ and \b see what is there.
-	inner, err := compileRegexp(`\A(?s:.)(?s:.*?)(` + pattern + `)`)
-	if err != nil {
-		return nil, err
-	}
-	return pgReplaceFrom(re, inner, src, runeByteOffset(src, start-1), occurrence, pgReplacement(repl)), nil
+	return pgReplaceFrom(pattern, src, runeByteOffset(src, start-1), occurrence, pgReplacement(repl))
 }
 
 // pgIntArg reads an integer argument that is not NULL. A REAL column can hold
@@ -433,11 +423,21 @@ func pgIntArg(v driver.Value, name string) (int64, error) {
 	return n, nil
 }
 
-// pgReplaceFrom replaces match number occurrence of re, counted from the byte
+// pgReplaceFrom replaces match number occurrence of pattern, counted from the byte
 // offset from, or every match from there when occurrence is 0. An empty match
 // right after another match counts, as in PostgreSQL. Go's own enumeration
 // leaves it out.
-func pgReplaceFrom(re, inner *regexp.Regexp, src string, from int, occurrence int64, expansion string) string {
+func pgReplaceFrom(pattern, src string, from int, occurrence int64, expansion string) (driver.Value, error) {
+	re, err := compileRegexp(pattern)
+	if err != nil {
+		return nil, err
+	}
+	// The same pattern for a search that begins inside src. It takes in the
+	// character before the start, so that ^ and \b see what is there.
+	inner, err := compileRegexp(`\A(?s:.)(?s:.*?)(` + pattern + `)`)
+	if err != nil {
+		return nil, err
+	}
 	var out []byte
 	copied := 0
 	for n := int64(1); from <= len(src); n++ {
@@ -459,7 +459,7 @@ func pgReplaceFrom(re, inner *regexp.Regexp, src string, from int, occurrence in
 			from += max(size, 1)
 		}
 	}
-	return string(out) + src[copied:]
+	return string(out) + src[copied:], nil
 }
 
 // pgFindFrom finds the first match that begins at the byte offset from or later.
@@ -530,6 +530,9 @@ func regexpReplace(args []driver.Value, defaultGlobal bool) (driver.Value, error
 		return nil, err
 	}
 	expansion := pgReplacement(repl)
+	if global && !defaultGlobal {
+		return pgReplaceFrom(pattern, src, 0, 0, expansion)
+	}
 	if global {
 		return re.ReplaceAllString(src, expansion), nil
 	}
