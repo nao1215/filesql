@@ -405,6 +405,10 @@ func pgRegexpReplaceAt(args []driver.Value) (driver.Value, error) {
 		return nil, fmt.Errorf("dialect: invalid value for parameter \"n\": %d", occurrence)
 	}
 	if start > int64(utf8.RuneCountInString(src))+1 {
+		// An invalid pattern is an error wherever the search starts.
+		if _, err := compileRegexp(pattern); err != nil {
+			return nil, err
+		}
 		return src, nil
 	}
 	return pgReplaceFrom(pattern, src, runeByteOffset(src, start-1), occurrence, pgReplacement(repl))

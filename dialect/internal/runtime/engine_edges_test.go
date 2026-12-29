@@ -350,6 +350,9 @@ func TestPostgresRegexpReplaceNumbers(t *testing.T) {
 			t.Errorf("%v: got %v, want an error", rest, got)
 		}
 	}
+	if got, err := fnPostgresRegexpReplace([]driver.Value{"abc", "[", "X", int64(5)}); err == nil {
+		t.Errorf("invalid pattern with a start past the end: got %v, want an error", got)
+	}
 }
 
 // TestMySQLFunctionsOnTheirEdges pins the MySQL functions on the edges of
