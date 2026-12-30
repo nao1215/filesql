@@ -483,6 +483,7 @@ type pgNumericTemplate struct {
 	// a digit position and the separator character for a group separator.
 	intCells      []string
 	fracCells     int
+	fracKept      int // the fraction positions through the last "0", which FM keeps
 	hasPoint      bool
 	sign          pgNumericSign
 	signAhead     bool
@@ -570,6 +571,9 @@ func parseNumericTemplate(items []pgTemplateItem) *pgNumericTemplate {
 			}
 			if t.hasPoint {
 				t.fracCells++
+				if it.text == "0" {
+					t.fracKept = t.fracCells
+				}
 				continue
 			}
 			t.intCells = append(t.intCells, it.text)
@@ -785,10 +789,13 @@ func pgNumericBody(t *pgNumericTemplate, whole, frac string, fillMode bool) (str
 		return out + "." + strings.Repeat("#", t.fracCells), overflowed
 	case fillMode:
 		// FM drops the trailing zeros of the fraction and keeps the point, so
-		// TO_CHAR(12, 'FM999.99') is "12." rather than "12.00". A value with
+		// TO_CHAR(12, 'FM999.99') is "12." rather than "12.00". The digits up
+		// to the last "0" position stay, so TO_CHAR(12, 'FM999.09') is "12.00";
+		// NaN and a value that scaling took to infinity have none. A value with
 		// nothing on either side of the point keeps its zero, which is the one
 		// case where the leading zero suppressed above comes back.
-		frac = strings.TrimRight(frac, "0")
+		kept := min(t.fracKept, len(frac))
+		frac = frac[:kept] + strings.TrimRight(frac[kept:], "0")
 		if out == "" && frac == "" {
 			out = "0"
 		}

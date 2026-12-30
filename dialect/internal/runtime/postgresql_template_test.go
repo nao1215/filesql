@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"math"
 	"strconv"
 	"testing"
 	"time"
@@ -177,6 +178,17 @@ func TestToCharNumericTemplate(t *testing.T) {
 		{1234.5, "FM9,999.9", "1,234.5"},
 		{12, "FM999.99", "12."},
 
+		// A "0" position in the fraction keeps its digit and every one before
+		// it under FM; only the "9" positions after the last "0" are dropped.
+		{12, "FM999990.00", "12.00"},
+		{12.5, "FM999999990.00", "12.50"},
+		{0, "FM0.00", "0.00"},
+		{148.5, "FM999.990", "148.500"},
+		{485.8, "FM999.009", "485.80"},
+		{12.3, "FM999.909", "12.30"},
+		{12.34, "FM99.0999", "12.34"},
+		{-0.1, "FM99.90", "-.10"},
+
 		// Group and decimal separators, and the locale spellings of both.
 		{1234567, "999G999G999", "   1,234,567"},
 		{1234, "9,999", " 1,234"},
@@ -268,6 +280,20 @@ func TestToCharNumericTemplateUnderFillMode(t *testing.T) {
 				t.Errorf("TO_CHAR(%v, %q) = %q, want %q", tt.value, tt.format, got, tt.want)
 			}
 		})
+	}
+}
+
+// TestToCharNumericTemplateKeepsNoFractionOfNonFinite covers the values that
+// reach the template with no fraction digits, one of them only because scaling
+// it overflows: a "0" position has nothing to keep there and reads as a "9".
+func TestToCharNumericTemplateKeepsNoFractionOfNonFinite(t *testing.T) {
+	t.Parallel()
+
+	for _, value := range []float64{1e308, math.Inf(1), math.NaN()} {
+		got := pgFormatNumber(value, "FM99999999.00")
+		if want := pgFormatNumber(value, "FM99999999.99"); got != want {
+			t.Errorf("TO_CHAR(%v, 'FM99999999.00') = %q, want %q", value, got, want)
+		}
 	}
 }
 
