@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ROUND` of an integer to a negative number of places rounds a half away from zero under the MySQL and PostgreSQL dialects. `ROUND(25, -1)` answered 20 and is now 30. A floating-point value still rounds a half to the even neighbor.
 - PostgreSQL `extract(epoch FROM ...)` and `date_part('epoch', ...)` keep the fraction of a second. `extract(epoch FROM TIMESTAMP '1970-01-01 01:00:00.5')` answered 3600 and is now 3600.5. The epoch of a time of day counts from midnight, where it answered a number near -62167215477.
 - A PostgreSQL cast to `timestamp(p)` or `time(p)` rounds to that precision. The precision was ignored, so `'2023-12-31 23:59:59.999'::timestamp(0)` kept its fraction and is now `2024-01-01 00:00:00`.
+- PostgreSQL `to_char` with `FM` keeps the fraction digits that a `0` in the template asks for. `to_char(12, 'FM999990.00')` answered `12.` and is now `12.00`, and `to_char(12.5, 'FM999990.00')` answered `12.5` and is now `12.50`. Trailing zeros in `9` positions after the last `0` are still dropped.
 
 ## [0.61.0] - 2026-12-24
 
