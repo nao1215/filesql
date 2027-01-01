@@ -729,9 +729,9 @@ func pgSubstring(call *ast.FuncCall) (ast.Expr, error) {
 	if callName(call) == fnNameSubstr || len(call.Args) < 2 {
 		return rename(call, "postgresql_substr"), nil
 	}
-	_, fromIsText := literalText(call.Args[1])
+	fromIsText := isTextOperand(call.Args[1])
 	if len(call.Args) == 3 {
-		if _, forIsText := literalText(call.Args[2]); fromIsText && forIsText {
+		if forIsText := isTextOperand(call.Args[2]); fromIsText && forIsText {
 			// Both operands are strings, so the second is an escape character
 			// and the first a pattern. A numeric FOR is a length however the
 			// FROM operand is written.
@@ -752,6 +752,32 @@ func pgSubstring(call *ast.FuncCall) (ast.Expr, error) {
 		// integer column and every text column that does not hold digits.
 		return rename(call, "postgresql_substring_from"), nil
 	}
+}
+
+// isTextOperand reports whether an operand is text in the query itself: a
+// string literal, or any expression cast to a string type. Casts are lowered
+// before the call, so '2'::text arrives as postgresql_cast('2', 'text').
+func isTextOperand(e ast.Expr) bool {
+	if _, ok := literalText(e); ok {
+		return true
+	}
+	cast, ok := e.(*ast.FuncCall)
+	if !ok || len(cast.Args) != 2 || !strings.EqualFold(callName(cast), "postgresql_cast") {
+		return false
+	}
+	target, ok := literalText(cast.Args[1])
+	if !ok {
+		return false
+	}
+	target, _, _ = strings.Cut(target, "(")
+	return pgStringTypes[strings.Join(strings.Fields(strings.ToUpper(target)), " ")]
+}
+
+// pgStringTypes are the casts whose result PostgreSQL types as a string, which
+// picks the pattern overloads of SUBSTRING.
+var pgStringTypes = map[string]bool{ //nolint:gochecknoglobals // a fixed table
+	"TEXT": true, "VARCHAR": true, "CHAR": true, "CHARACTER": true,
+	"CHARACTER VARYING": true, "BPCHAR": true, "NAME": true,
 }
 
 // isNumberLiteral reports whether an expression is a numeric constant.
