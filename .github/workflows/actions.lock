@@ -12,7 +12,7 @@ workflows:
     '.github/workflows/codeql.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
-        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
+        - 'github/codeql-action@536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
     '.github/workflows/commit-trailers.yml': []
     '.github/workflows/coverage.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -31,10 +31,10 @@ workflows:
     '.github/workflows/golangci-lint.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
-        - 'golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a'
+        - 'golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6'
     '.github/workflows/gosec.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'securego/gosec@4d3f35919d6561487c5a1f528f3086c8f35c34b3'
+        - 'securego/gosec@c86fdfeb2a5213665d482b0debe0b44d586a8903'
     '.github/workflows/govulncheck.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
@@ -45,7 +45,7 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'nao1215/setup-gomagi@9477e2d6387b7f41b36c6ec184284d5c1b5a9676'
+        - 'nao1215/setup-gomagi@f5db839d04e988218eaf23a80469941bf6ed67cc'
     '.github/workflows/property.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
@@ -54,27 +54,27 @@ workflows:
         - 'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
-        - 'golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a'
+        - 'golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6'
         - 'sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab'
-        - 'softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60'
+        - 'softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5'
     '.github/workflows/reviewdog.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'reviewdog/action-actionlint@21b0d2b49e827194ccb5d015624c00b5a84c093b'
+        - 'reviewdog/action-actionlint@d45c560fb3782db3d1dfa463ee1922f9ece3efa5'
         - 'reviewdog/action-golangci-lint@284129a3ac23bc5d8ac1522e0b6511df74a8836d'
-        - 'reviewdog/action-misspell@ebdfc4655a67997a255a63b9e4b71abf32c98e6b'
+        - 'reviewdog/action-misspell@e7d3587f2dc1c4648266ac00a4ab7142273e8300'
     '.github/workflows/scorecard.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
+        - 'github/codeql-action@536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
         - 'ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5'
     '.github/workflows/staticcheck.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5'
-        - 'golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a'
+        - 'golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6'
     '.github/workflows/trivy.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25'
-        - 'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934'
+        - 'github/codeql-action@536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
     '.github/workflows/unit_test.yml':
         - 'actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9'
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -148,9 +148,9 @@ dependencies:
         uses:
             - 'actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae'
             - 'aquasecurity/setup-trivy@3fb12ec12f41e471780db15c232d5dd185dcb514'
-    'github/codeql-action@915412ff23e8b7659517e607487dbeae018f2934':
-        ref: 'v4.39.5'
-        commit: 'sha1-915412ff23e8b7659517e607487dbeae018f2934'
+    'github/codeql-action@536ab0cf61cdc964bbc218ac93b5274e7c297b2c':
+        ref: 'v4.39.7'
+        commit: 'sha1-536ab0cf61cdc964bbc218ac93b5274e7c297b2c'
         owner_id: 9919
         repo_id: 259445878
     'gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e':
@@ -158,9 +158,9 @@ dependencies:
         commit: 'sha1-e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e'
         owner_id: 90395851
         repo_id: 242854909
-    'golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a':
-        ref: 'v9.3.0'
-        commit: 'sha1-ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a'
+    'golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6':
+        ref: 'v10.0.0'
+        commit: 'sha1-7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6'
         owner_id: 35628013
         repo_id: 232539879
     'k1low/gh-setup@5fb38d34ea857e5a942b6fe10f1723e55055f6c0':
@@ -176,9 +176,9 @@ dependencies:
         uses:
             - 'actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3'
             - 'k1low/gh-setup@5fb38d34ea857e5a942b6fe10f1723e55055f6c0'
-    'nao1215/setup-gomagi@9477e2d6387b7f41b36c6ec184284d5c1b5a9676':
-        ref: 'v0.1.0'
-        commit: 'sha1-9477e2d6387b7f41b36c6ec184284d5c1b5a9676'
+    'nao1215/setup-gomagi@f5db839d04e988218eaf23a80469941bf6ed67cc':
+        ref: 'v0.2.0'
+        commit: 'sha1-f5db839d04e988218eaf23a80469941bf6ed67cc'
         owner_id: 22737008
         repo_id: 1477852216
     'ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5':
@@ -186,9 +186,9 @@ dependencies:
         commit: 'sha1-23f22cd43608bae7a1f1fa2603d7314dee9538a5'
         owner_id: 67707773
         repo_id: 421101922
-    'reviewdog/action-actionlint@21b0d2b49e827194ccb5d015624c00b5a84c093b':
-        ref: 'v1.85.0'
-        commit: 'sha1-21b0d2b49e827194ccb5d015624c00b5a84c093b'
+    'reviewdog/action-actionlint@d45c560fb3782db3d1dfa463ee1922f9ece3efa5':
+        ref: 'v1.85.3'
+        commit: 'sha1-d45c560fb3782db3d1dfa463ee1922f9ece3efa5'
         owner_id: 48765237
         repo_id: 385059686
     'reviewdog/action-golangci-lint@284129a3ac23bc5d8ac1522e0b6511df74a8836d':
@@ -196,14 +196,14 @@ dependencies:
         commit: 'sha1-284129a3ac23bc5d8ac1522e0b6511df74a8836d'
         owner_id: 48765237
         repo_id: 208542589
-    'reviewdog/action-misspell@ebdfc4655a67997a255a63b9e4b71abf32c98e6b':
-        ref: 'v1.31.1'
-        commit: 'sha1-ebdfc4655a67997a255a63b9e4b71abf32c98e6b'
+    'reviewdog/action-misspell@e7d3587f2dc1c4648266ac00a4ab7142273e8300':
+        ref: 'v1.31.2'
+        commit: 'sha1-e7d3587f2dc1c4648266ac00a4ab7142273e8300'
         owner_id: 48765237
         repo_id: 208637003
-    'securego/gosec@4d3f35919d6561487c5a1f528f3086c8f35c34b3':
+    'securego/gosec@c86fdfeb2a5213665d482b0debe0b44d586a8903':
         ref: 'master'
-        commit: 'sha1-4d3f35919d6561487c5a1f528f3086c8f35c34b3'
+        commit: 'sha1-c86fdfeb2a5213665d482b0debe0b44d586a8903'
         owner_id: 23195997
         repo_id: 63625434
     'sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab':
@@ -211,8 +211,8 @@ dependencies:
         commit: 'sha1-881c63bd87e38389154debd8331404ce7ca8a3ab'
         owner_id: 71096353
         repo_id: 351211695
-    'softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60':
-        ref: 'v3.0.5'
-        commit: 'sha1-88b783939ccdbabad21b9a37510aed7fad5f2e60'
+    'softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5':
+        ref: 'v3.1.1'
+        commit: 'sha1-4b16ca36ffa01f3b44351ceb81325d21f48602d5'
         owner_id: 2242
         repo_id: 204253808
