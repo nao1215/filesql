@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ROUND` of an integer to a negative number of places rounds a half away from zero under the MySQL and PostgreSQL dialects. `ROUND(25, -1)` answered 20 and is now 30. A floating-point value still rounds a half to the even neighbor.
 - PostgreSQL `extract(epoch FROM ...)` and `date_part('epoch', ...)` keep the fraction of a second. `extract(epoch FROM TIMESTAMP '1970-01-01 01:00:00.5')` answered 3600 and is now 3600.5. The epoch of a time of day counts from midnight, where it answered a number near -62167215477.
 - A PostgreSQL cast to `timestamp(p)` or `time(p)` rounds to that precision. The precision was ignored, so `'2023-12-31 23:59:59.999'::timestamp(0)` kept its fraction and is now `2024-01-01 00:00:00`.
+- PostgreSQL `substring(s, pattern)` matches the pattern, as `substring(s FROM pattern)` already did. The comma spelling read the pattern as a position, so `substring('foobar', 'o.b')` answered `foobar` and is now `oob`, and a pattern with no match is NULL.
+- PostgreSQL `regexp_replace` takes a start and an occurrence. A start in the fourth place was read as flags and ignored, so `regexp_replace('foobar', 'o', 'X', 3)` answered `fXobar` and is now `foXbar`. The five and six argument forms failed with an argument count error.
 
 ## [0.61.0] - 2026-12-24
 

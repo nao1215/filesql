@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"database/sql/driver"
 	"testing"
 
 	"github.com/nao1215/filesql/dialect/internal/dialects"
@@ -300,7 +301,62 @@ func TestPostgreSQLFunctionsOnTheirEdges(t *testing.T) {
 		{"SELECT '2024-03-10'::timestamp(2)", "2024-03-10 00:00:00"},
 		{"SELECT '23:59:59.999'::time(0)", "24:00:00"},
 		{"SELECT '10:00:01.26'::time(1)", "10:00:01.3"},
+		{"SELECT substring('foobar', 'o.b')", "oob"},
+		{"SELECT substring('foobar', 'o(.)b')", "o"},
+		{"SELECT substring('foobar', 'zz')", wantNull},
+		{"SELECT substring('foobar', '2')", wantNull},
+		{"SELECT substring('foobar', '%#\"o_b#\"%', '#')", "oob"},
+		{"SELECT substring('abc2def', '2'::text)", "2"},
+		{"SELECT substring('abc2def', CAST('2' AS varchar(3)))", "2"},
+		{"SELECT substring('foobar', '%#\"o_b#\"%'::text, '#'::text)", "oob"},
+		{"SELECT substring('foobar', 2::text::int, 3)", "oob"},
+		{"SELECT substring('foobar', 2, 3)", "oob"},
+		{"SELECT substr('foobar', '2')", "oobar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 3)", "foXbar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 100)", "foobar"},
+		{"SELECT regexp_replace('foobar', 'x*', 'X', 7)", "foobarX"},
+		{"SELECT regexp_replace('foobar', 'x*', 'X', 8)", "foobar"},
+		{"SELECT regexp_replace(NULL, 'o', 'X', 1)", wantNull},
+		{"SELECT regexp_replace('foobar', NULL, 'X', 1)", wantNull},
+		{"SELECT regexp_replace('foobar', 'o', NULL, 1)", wantNull},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 1, 0)", "fXXbar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 1, 2)", "foXbar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 1, 3)", "foobar"},
+		{"SELECT regexp_replace('foobar', 'O', 'X', 1, 2, 'i')", "foXbar"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 1, 1, 'g')", "fXobar"},
+		{"SELECT regexp_replace('héllo', 'l', 'X', 4, 0)", "hélXo"},
+		{"SELECT regexp_replace('foobar', 'o', 'X', 1, NULL)", wantNull},
+		{"SELECT regexp_replace('foobar', '^o', 'X', 2)", "foobar"},
+		{"SELECT regexp_replace('foobar', '^o', 'X', 2, 0)", "foobar"},
+		{"SELECT regexp_replace('foobar', '(o)(b)', '\\2\\1', 3)", "foboar"},
+		{"SELECT regexp_replace('abc', '.*', 'X', 1, 2)", "abcX"},
+		{"SELECT regexp_replace('abc', '.*', 'X', 1, 0)", "XX"},
+		{"SELECT regexp_replace('abc', 'b*', 'X', 1, 3)", "abXc"},
+		{"SELECT regexp_replace('abc', '.*', 'X', 'g')", "XX"},
+		{"SELECT regexp_replace('abc', 'b*', 'X', 'g')", "XaXXcX"},
+		{"SELECT regexp_replace('héé', 'x*', 'X', 2, 0)", "hXéXéX"},
 	})
+}
+
+// TestPostgresRegexpReplaceNumbers pins which start and occurrence arguments
+// are read as a number. PostgreSQL has no regexp_replace that takes a double, but
+// an integer column can reach the function as a REAL.
+func TestPostgresRegexpReplaceNumbers(t *testing.T) {
+	t.Parallel()
+
+	got, err := fnPostgresRegexpReplace([]driver.Value{"foobar", "o", "X", 3.0})
+	if err != nil || got != "foXbar" {
+		t.Errorf("start 3.0: got %v, %v, want foXbar", got, err)
+	}
+	for _, rest := range [][]driver.Value{{3.5}, {"x", int64(1)}, {int64(1), "x"}, {int64(1), 1.5}, {int64(0)}} {
+		args := append([]driver.Value{"foobar", "o", "X"}, rest...)
+		if got, err := fnPostgresRegexpReplace(args); err == nil {
+			t.Errorf("%v: got %v, want an error", rest, got)
+		}
+	}
+	if got, err := fnPostgresRegexpReplace([]driver.Value{"abc", "[", "X", int64(5)}); err == nil {
+		t.Errorf("invalid pattern with a start past the end: got %v, want an error", got)
+	}
 }
 
 // TestMySQLFunctionsOnTheirEdges pins the MySQL functions on the edges of

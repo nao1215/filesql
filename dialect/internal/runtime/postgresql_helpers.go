@@ -6,6 +6,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -347,9 +350,140 @@ func fnRegexpReplace(args []driver.Value) (driver.Value, error) {
 
 // fnPostgresRegexpReplace implements dialects.PostgreSQL regexp_replace(source, pattern,
 // replacement[, flags]), whose three-argument form replaces the first match
-// alone; the rest need the "g" flag.
+// alone; the rest need the "g" flag. The other spelling, regexp_replace(source,
+// pattern, replacement, start[, N[, flags]]), is told from it by a number where
+// the flags would stand.
 func fnPostgresRegexpReplace(args []driver.Value) (driver.Value, error) {
+	if len(args) > 4 {
+		return pgRegexpReplaceAt(args)
+	}
+	if len(args) == 4 {
+		switch args[3].(type) {
+		case int64, float64:
+			return pgRegexpReplaceAt(args)
+		}
+	}
 	return regexpReplace(args, false)
+}
+
+// pgRegexpReplaceAt implements the regexp_replace that takes a 1-based start
+// and which match to replace: 1 when N is absent, every match when it is 0. The
+// "g" flag means nothing beside an N, which already says how many.
+func pgRegexpReplaceAt(args []driver.Value) (driver.Value, error) {
+	if len(args) > 6 {
+		return nil, fmt.Errorf("dialect: REGEXP_REPLACE expects 3 to 6 arguments, got %d", len(args))
+	}
+	src, ok1 := toString(args[0])
+	pattern, ok2 := toString(args[1])
+	repl, ok3 := toString(args[2])
+	if !ok1 || !ok2 || !ok3 || slices.Contains(args[3:], nil) {
+		return nil, nil
+	}
+	start, err := pgIntArg(args[3], "start")
+	if err != nil {
+		return nil, err
+	}
+	occurrence := int64(1)
+	if len(args) > 4 {
+		if occurrence, err = pgIntArg(args[4], "n"); err != nil {
+			return nil, err
+		}
+	}
+	if len(args) > 5 {
+		flags, ok := toString(args[5])
+		if !ok {
+			return nil, nil
+		}
+		if strings.Contains(flags, "i") {
+			pattern = "(?i)" + pattern
+		}
+	}
+	if start < 1 {
+		return nil, fmt.Errorf("dialect: invalid value for parameter \"start\": %d", start)
+	}
+	if occurrence < 0 {
+		return nil, fmt.Errorf("dialect: invalid value for parameter \"n\": %d", occurrence)
+	}
+	if start > int64(utf8.RuneCountInString(src))+1 {
+		// An invalid pattern is an error wherever the search starts.
+		if _, err := compileRegexp(pattern); err != nil {
+			return nil, err
+		}
+		return src, nil
+	}
+	return pgReplaceFrom(pattern, src, runeByteOffset(src, start-1), occurrence, pgReplacement(repl))
+}
+
+// pgIntArg reads an integer argument that is not NULL. A REAL column can hold
+// the whole number, so 3.0 is accepted, and 3.5 is not.
+func pgIntArg(v driver.Value, name string) (int64, error) {
+	n, ok := toInt(v)
+	if f, isFloat := v.(float64); isFloat && f != math.Trunc(f) {
+		ok = false
+	}
+	if !ok {
+		return 0, fmt.Errorf("dialect: invalid value for parameter %q: %v", name, v)
+	}
+	return n, nil
+}
+
+// pgReplaceFrom replaces match number occurrence of pattern, counted from the byte
+// offset from, or every match from there when occurrence is 0. An empty match
+// right after another match counts, as in PostgreSQL. Go's own enumeration
+// leaves it out.
+func pgReplaceFrom(pattern, src string, from int, occurrence int64, expansion string) (driver.Value, error) {
+	re, err := compileRegexp(pattern)
+	if err != nil {
+		return nil, err
+	}
+	// The same pattern for a search that begins inside src. It takes in the
+	// character before the start, so that ^ and \b see what is there.
+	inner, err := compileRegexp(`\A(?s:.)(?s:.*?)(` + pattern + `)`)
+	if err != nil {
+		return nil, err
+	}
+	var out []byte
+	copied := 0
+	for n := int64(1); from <= len(src); n++ {
+		loc := pgFindFrom(re, inner, src, from)
+		if loc == nil {
+			break
+		}
+		if occurrence == 0 || n == occurrence {
+			out = append(out, src[copied:loc[0]]...)
+			out = re.ExpandString(out, expansion, src, loc)
+			copied = loc[1]
+		}
+		if n == occurrence {
+			break
+		}
+		from = loc[1]
+		if loc[0] == loc[1] {
+			_, size := utf8.DecodeRuneInString(src[from:])
+			from += max(size, 1)
+		}
+	}
+	return string(out) + src[copied:], nil
+}
+
+// pgFindFrom finds the first match that begins at the byte offset from or later.
+func pgFindFrom(re, inner *regexp.Regexp, src string, from int) []int {
+	if from == 0 {
+		return re.FindStringSubmatchIndex(src)
+	}
+	_, size := utf8.DecodeLastRuneInString(src[:from])
+	base := from - size
+	loc := inner.FindStringSubmatchIndex(src[base:])
+	if loc == nil {
+		return nil
+	}
+	loc = loc[2:] // without the match that has the text before it
+	for i := range loc {
+		if loc[i] >= 0 {
+			loc[i] += base
+		}
+	}
+	return loc
 }
 
 // regexpReplace is the shared body of the flag-taking REGEXP_REPLACE forms.
@@ -381,6 +515,9 @@ func regexpReplace(args []driver.Value, defaultGlobal bool) (driver.Value, error
 		return nil, err
 	}
 	expansion := pgReplacement(repl)
+	if global && !defaultGlobal {
+		return pgReplaceFrom(pattern, src, 0, 0, expansion)
+	}
 	if global {
 		return re.ReplaceAllString(src, expansion), nil
 	}

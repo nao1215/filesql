@@ -42,6 +42,13 @@ var postgresCastTargets = map[string]bool{ //nolint:gochecknoglobals // a fixed 
 	"TIME WITH TIME ZONE": true, "TIME WITHOUT TIME ZONE": true,
 }
 
+// pgStringTypes are the casts whose result PostgreSQL types as a string, which
+// picks the pattern overloads of SUBSTRING.
+var pgStringTypes = map[string]bool{ //nolint:gochecknoglobals // a fixed table
+	"TEXT": true, "VARCHAR": true, "CHAR": true, "CHARACTER": true,
+	"CHARACTER VARYING": true, "BPCHAR": true, "NAME": true,
+}
+
 var googleCastTargets = map[string]bool{ //nolint:gochecknoglobals // a fixed table
 	"BIGDECIMAL": true, "BIGNUMERIC": true, "BYTEINT": true, "BYTES": true, "FLOAT64": true,
 	"INT64": true, "STRING": true, "INTERVAL": true,
