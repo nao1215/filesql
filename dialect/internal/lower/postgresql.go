@@ -773,13 +773,6 @@ func isTextOperand(e ast.Expr) bool {
 	return pgStringTypes[strings.Join(strings.Fields(strings.ToUpper(target)), " ")]
 }
 
-// pgStringTypes are the casts whose result PostgreSQL types as a string, which
-// picks the pattern overloads of SUBSTRING.
-var pgStringTypes = map[string]bool{ //nolint:gochecknoglobals // a fixed table
-	"TEXT": true, "VARCHAR": true, "CHAR": true, "CHARACTER": true,
-	"CHARACTER VARYING": true, "BPCHAR": true, "NAME": true,
-}
-
 // isNumberLiteral reports whether an expression is a numeric constant.
 func isNumberLiteral(e ast.Expr) bool {
 	lit, ok := e.(*ast.Literal)
